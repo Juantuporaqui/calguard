@@ -92,3 +92,10 @@ test('bloque normal (días justo debajo del mes) sigue funcionando', () => {
   const rows = [['FEBRERO'], [serial(2026, 2, 1), ...days(28)], ['', 'D', 'L'], ['JUAN', '', 'CH', 'M']];
   assert.deepEqual(parseSheetRows(rows).map(e => `${e.date} ${e.code}`), ['2026-02-02 CH', '2026-02-03 M']);
 });
+
+test('enero con tres filas vacías conserva días y notas sin invadir febrero', () => {
+  const rows = [[2027], ['ENERO'], [46388,1,2,3], ['', 'V','S','D'], [], [], [], ['A','AP'], ['FEBRERO'], [46419,1,2,3], ['A','M']];
+  const parsed = parseSheetRows(rows, new Map([['7,1','AP 2026']]));
+  assert.deepEqual(parsed.map(e => e.date), ['2027-01-01','2027-02-01']);
+  assert.equal(parsed[0].note, 'AP 2026');
+});

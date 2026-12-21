@@ -62,13 +62,14 @@ export function daysHTML(state) {
         <h4>Asuntos propios</h4>
         <label class="field"><span>Pendientes de ${year - 1}</span><input type="number" id="cfg-carry-ap" min="0" max="30" inputmode="numeric" value="${carry.ap}"></label>
         <label class="field"><span>Los de ${year - 1} valen hasta el</span><input type="date" id="cfg-caduca-ap" value="${apDeadline(eff, year)}" min="${year}-01-01" max="${year}-12-31">
-          <small>Hasta ese día, los asuntos propios que disfrutes gastan primero los de ${year - 1}; después, lo que quede caduca.</small></label>
-        <label class="field"><span>1.er asunto propio de ${year} disfrutado el (opcional)</span><input type="date" id="cfg-primer-ap" value="${carry.primerAP || ''}"></label>
+          <small>El año de la nota del cuadrante tiene prioridad. Hasta esa fecha, los AP sin nota gastan primero los de ${year - 1}; después, lo que quede caduca.</small></label>
+        <label class="field" ${year >= 2027 ? "hidden" : ""}><span>1.er asunto propio de ${year} disfrutado el (opcional)</span><input type="date" id="cfg-primer-ap" value="${carry.primerAP || ''}"></label>
       </div>
       <div class="carry-col">
         <h4>Vacaciones</h4>
         <label class="field"><span>Pendientes de ${year - 1}</span><input type="number" id="cfg-carry-vac" min="0" max="60" inputmode="numeric" value="${carry.vacaciones}"></label>
-        <label class="field"><span>1.er día de vacaciones de ${year} el</span><input type="date" id="cfg-primer-vac" value="${carry.primerVac || ''}"></label>
+        ${year >= 2027 ? `<small>Se gastan primero las vacaciones pendientes de ${year - 1}, salvo que el comentario de Excel indique otro año.</small>` : ""}
+        <label class="field" ${year >= 2027 ? "hidden" : ""}><span>1.er día de vacaciones de ${year} el</span><input type="date" id="cfg-primer-vac" value="${carry.primerVac || ''}"><small>El año de la nota tiene prioridad. Sin nota, solo los días anteriores a esta fecha se descuentan del año pasado.</small></label>
       </div>
     </div>
     <button type="button" class="action-item" id="open-comps">

@@ -67,7 +67,7 @@ const CODE_MAP = {
  * (v27: the notes of the cells): a cuadrante read by an older version is read
  * again from its original file, by itself.
  */
-export const PARSER_VERSION = 27;
+export const PARSER_VERSION = 28;
 
 const NOTE_TYPES = new Set(['LIBRE', 'AP', 'VACACIONES', 'GUARDIA_REAL', 'JUICIO', 'FORMACION']);
 const NOTE_MAX = 160;
@@ -237,7 +237,12 @@ async function parseCuadranteExcel(file) {
 
   for (const sheetName of workbook.SheetNames) {
     const sheet = workbook.Sheets[sheetName];
-    const data = xlsx.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+    if (!sheet?.['!ref']) continue;
+    // Ignore trailing formatting out to XFD. Keep the origin for note coordinates.
+    const range = xlsx.utils.decode_range(sheet['!ref']);
+    // Monthly layout: one name and up to 31 days, with room for spacers.
+    range.e.c = Math.min(range.e.c, range.s.c + 63);
+    const data = xlsx.utils.sheet_to_json(sheet, { header: 1, defval: '', range });
 
     parseSheetData(data, results, sheetNotes(xlsx, sheet));
   }
@@ -699,13 +704,17 @@ function parseSheetData(rows, results, notes = new Map()) {
       let dataStart = dayRowIndex + 1;
       if (rows[dataStart]) {
         const firstCell = String(rows[dataStart][1] || '').trim().toUpperCase();
-        if (['L', 'M', 'X', 'J', 'V', 'S', 'D'].includes(firstCell)) {
+        if (!String(rows[dataStart][0] || '').trim() && ['L', 'M', 'X', 'J', 'V', 'S', 'D'].includes(firstCell)) {
           dataStart++;
         }
       }
 
       // Parse person data rows until we hit multiple empty rows or another month
       // Skip individual empty rows to handle inconsistent Excel formatting
+      // Some months have blank spacer rows before the first person.
+      while (dataStart < rows.length && !(rows[dataStart] || []).some(v => String(v ?? '').trim())) dataStart++;
+      // Some months have blank spacer rows before the first person.
+      while (dataStart < rows.length && !(rows[dataStart] || []).some(v => String(v ?? '').trim())) dataStart++;
       let consecutiveEmptyRows = 0;
       for (let r = dataStart; r < rows.length; r++) {
         const personRow = rows[r];

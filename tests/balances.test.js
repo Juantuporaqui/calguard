@@ -382,3 +382,32 @@ test('arrastre: si el cuadrante y sus notas dan el del año anterior, manda ese 
   const soloMano = computeBalances([], [credit('2026-01-19')], { ...cfg, carryovers: { 2026: { libres: 2 } } }, { today: '2026-03-01' });
   assert.equal(soloMano.libres.disponibles, 7);
 });
+
+test('las notas de ambos ejercicios prevalecen sobre arrastres y cortes', () => {
+  for (const type of ['AP', 'VACACIONES']) {
+    const days = [2027, undefined, 2026].map((noteYear,i) => ({
+      dateISO: '2027-01-0' + (4+i), tags: [{type, meta: {noteYear}}]
+    }));
+    const config = {carryovers: {2027: {ap: 1, vacaciones: 1, primerVac: '2027-01-05'}}};
+    const b = computeBalances(days, [], config, {today:'2027-01-05'});
+    const q = type === 'AP' ? b.ap : b.vacaciones;
+    assert.deepEqual(q.fechas.anterior, ['2027-01-06']);
+    assert.equal(q.disponibles, q.cupo - 2);
+  }
+});
+
+for (const [type,key] of [['AP','ap'],['VACACIONES','vacaciones']]) {
+  test(key + ' 2027: cinco pendientes y ocho solicitudes, con y sin notas', () => {
+    const dates = ['04','05','06','07','08','11','12','13'].map(d => '2027-01-' + d);
+    const config = {carryovers:{2027:{ap:5,vacaciones:5,primerAP:dates[1],primerVac:dates[1]}}};
+    const run = notes => computeBalances(dates.map((dateISO,i) => ({
+      dateISO, tags:[{type,meta:{noteYear:notes[i]}}]
+    })).reverse(), [], config, {today:'2027-01-03'})[key];
+    const q = run({});
+    assert.deepEqual(q.fechas.anterior,dates.slice(0,5));
+    assert.equal(q.disponibles,q.cupo-3);
+    const mixed = run({0:2027,7:2026});
+    assert.deepEqual(mixed.fechas.anterior,[...dates.slice(1,5),dates[7]]);
+    assert.equal(mixed.disponibles,mixed.cupo-3);
+  });
+}

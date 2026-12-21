@@ -9,7 +9,8 @@
  *    crédito). Antes cuenta como "por generar" y la guardia como planificada.
  *  - GASTAR: lo que se pide se descuenta YA aunque sea futuro (reservado), para
  *    no pedir de más. Vale para libres, asuntos propios y vacaciones.
- *  - FECHAS DE CORTE (primerLibre / primerAP / primerVac): lo disfrutado antes
+ *  - Desde 2027, AP y vacaciones consumen primero el saldo pendiente, salvo nota.
+ *  - FECHAS DE CORTE históricas (primerLibre / primerAP / primerVac): lo disfrutado antes
  *    de esa fecha pertenece al año anterior; se descuenta del arrastre y nunca
  *    del cupo ni de lo generado este año.
  *  - GUARDIA QUE CRUZA DE AÑO: cuenta en el año en que termina (su domingo).
@@ -67,10 +68,10 @@ function toNumber(v, fallback) {
  * cupo del año solo puede ser del año anterior (los primeros días del año):
  * se cuenta como tal (arrastre estimado) en vez de dejar el saldo en negativo.
  */
-function quotaBalance({ cupo, arrastre, antes, disfrutados, planificados, pastDates = [], estimate = false, caduca = null, today = null, antesDates = [], futureDates = [] }) {
+function quotaBalance({ cupo, arrastre, antes, disfrutados, planificados, pastDates = [], estimate = false, caduca = null, today = null, antesDates = [], futureDates = [], currentNotes = new Set() }) {
   const excess = Math.max(0, disfrutados + planificados - cupo);
   // only past days the previous year's allowance could still cover (until it expired)
-  const coverable = [...pastDates].sort().filter(d => !caduca || d <= caduca);
+  const coverable = [...pastDates].sort().filter(d => !currentNotes.has(d) && (!caduca || d <= caduca));
   const estimado = estimate ? Math.min(excess, disfrutados, coverable.length) : 0;
   const delCupo = disfrutados - estimado;
   const sobrante = Math.max(0, arrastre - antes);
@@ -278,38 +279,37 @@ export function computeBalances(days, ledger, config, opts = {}) {
   // ── AP, vacaciones y guardias (etiquetas de días) ──
   let apAntes = 0, apPasados = 0, apFuturos = 0;
   let vacAntes = 0, vacPasados = 0, vacFuturos = 0;
-  const apDates = [], apPastDates = [], vacPastDates = [];
+  const vacDates = [], apDates = [], apPastDates = [], vacPastDates = [];
   const apFutureDates = [], vacAntesDates = [], vacFutureDates = [];
   const planTagWeeks = new Set();
   // "AP 2025, 3º" / "día 22 vac 2025" in the Excel note: that day is of the previous year
   const apNoted = new Set();
   const vacNoted = new Set();
+  const apCurrent = new Set(), vacCurrent = new Set();
   for (const d of days) {
     if (!d.dateISO?.startsWith(y)) continue;
     for (const t of (d.tags || [])) {
-      if (!(t.meta?.noteYear < year)) continue;
+      const origin = Number(t.meta?.noteYear);
+      if (origin === year && t.type === 'AP') apCurrent.add(d.dateISO);
+      if (origin === year && t.type === 'VACACIONES') vacCurrent.add(d.dateISO);
+      if (!origin || origin >= year) continue;
       if (t.type === 'AP') apNoted.add(d.dateISO);
       if (t.type === 'VACACIONES' && !(config.excludeWeekendsVacation && isWeekend(d.dateISO))) vacNoted.add(d.dateISO);
     }
   }
-  const vacByNote = !carry.vacaciones && !carry.primerVac && vacNoted.size > 0;
-  const apByNote = !carry.ap && !carry.primerAP && apNoted.size > 0;
 
   for (const d of days) {
     if (!d.dateISO) continue;
     const inYear = d.dateISO.startsWith(y);
     // late December of the previous year can hold days of a guard that ends in this one
     if (!inYear && !d.dateISO.startsWith(`${year - 1}-12`)) continue;
-    const future = d.dateISO > today;
     for (const t of (d.tags || [])) {
       if (!inYear && t.type !== 'GUARDIA_REAL' && t.type !== 'GUARDIA_PLAN') continue;
       if (t.type === 'AP') {
         apDates.push(d.dateISO);
       } else if (t.type === 'VACACIONES') {
         if (config.excludeWeekendsVacation && isWeekend(d.dateISO)) continue;
-        if ((carry.primerVac && d.dateISO < carry.primerVac) || (vacByNote && vacNoted.has(d.dateISO))) { vacAntes++; vacAntesDates.push(d.dateISO); }
-        else if (future) { vacFuturos++; vacFutureDates.push(d.dateISO); }
-        else { vacPasados++; vacPastDates.push(d.dateISO); }
+        vacDates.push(d.dateISO);
       } else if (t.type === 'GUARDIA_PLAN') {
         const monday = getWeekDates(d.dateISO)[0];
         if (guardYear(monday) === year && monday >= currentMonday) planTagWeeks.add(monday);
@@ -326,15 +326,30 @@ export function computeBalances(days, ledger, config, opts = {}) {
     if (monday <= today) realWeeks.add(monday); else plannedWeeks.add(monday);
   }
 
-  // AP: lo que cubre el arrastre del año anterior. Con fecha de corte, lo
-  // anterior a ella; si no, los primeros AP hasta la caducidad (hasta agotarlo).
+  // Reserve explicit prior-year requests before assigning undated ones.
+  // Keep historical cutoffs for balances closed before the 2027 transition.
+  function allocate(dates, previous, current, amount, cutoff, deadline) {
+    const assigned = new Set(previous);
+    for (const iso of dates) {
+      if (current.has(iso)) continue;
+      if (year < 2027 && cutoff) {
+        if (iso < cutoff) assigned.add(iso);
+      } else if (assigned.size < amount && (!deadline || iso <= deadline)) {
+        assigned.add(iso);
+      }
+    }
+    return assigned;
+  }
+  const vacSorted = [...new Set(vacDates)].sort();
+  const vacDelArrastre = allocate(vacSorted, vacNoted, vacCurrent, carry.vacaciones, carry.primerVac);
+  for (const iso of vacSorted) {
+    if (vacDelArrastre.has(iso)) { vacAntes++; vacAntesDates.push(iso); }
+    else if (iso > today) { vacFuturos++; vacFutureDates.push(iso); }
+    else { vacPasados++; vacPastDates.push(iso); }
+  }
   const caducaAP = apDeadline(config, year);
   const apSorted = [...new Set(apDates)].sort();
-  const apDelArrastre = new Set(apByNote
-    ? apSorted.filter(iso => apNoted.has(iso))
-    : carry.primerAP
-      ? apSorted.filter(iso => iso < carry.primerAP)
-      : apSorted.filter(iso => iso <= caducaAP).slice(0, carry.ap));
+  const apDelArrastre = allocate(apSorted, apNoted, apCurrent, carry.ap, carry.primerAP, caducaAP);
   for (const iso of apSorted) {
     if (apDelArrastre.has(iso)) apAntes++;
     else if (iso > today) { apFuturos++; apFutureDates.push(iso); }
@@ -350,12 +365,13 @@ export function computeBalances(days, ledger, config, opts = {}) {
     libres,
     ap: quotaBalance({
       cupo: toNumber(config.asuntosAnuales, 8),
-      arrastre: apByNote ? apNoted.size : carry.ap,
+      arrastre: Math.max(apNoted.size, carry.ap),
       antes: apAntes,
       disfrutados: apPasados,
       planificados: apFuturos,
       pastDates: apPastDates,
-      estimate: carry.ap === 0 && !carry.primerAP && !apByNote,
+      estimate: year < 2027 && carry.ap === 0 && !carry.primerAP && !apNoted.size,
+      currentNotes: apCurrent,
       caduca: caducaAP,
       today,
       antesDates: [...apDelArrastre],
@@ -363,12 +379,13 @@ export function computeBalances(days, ledger, config, opts = {}) {
     }),
     vacaciones: quotaBalance({
       cupo: toNumber(config.vacacionesAnuales, 25),
-      arrastre: vacByNote ? vacNoted.size : carry.vacaciones,
+      arrastre: Math.max(vacNoted.size, carry.vacaciones),
       antes: vacAntes,
       disfrutados: vacPasados,
       planificados: vacFuturos,
       pastDates: vacPastDates,
-      estimate: carry.vacaciones === 0 && !carry.primerVac && !vacByNote,
+      estimate: year < 2027 && carry.vacaciones === 0 && !carry.primerVac && !vacNoted.size,
+      currentNotes: vacCurrent,
       antesDates: vacAntesDates,
       futureDates: vacFutureDates
     }),
