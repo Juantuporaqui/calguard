@@ -15,7 +15,7 @@ export const VISUAL_THEMES = Object.freeze({
   avion: Object.freeze({ id: 'avion', label: 'Cabina de avión / Aviónica' }),
   cientifica: Object.freeze({ id: 'cientifica', label: 'Policía Científica' }),
   naturaleza: Object.freeze({ id: 'naturaleza', label: 'Naturaleza / Orgánico' }),
-  gatitos: Object.freeze({ id: 'gatitos', label: 'Gatitos', description: 'Calidez felina, tonos crema, terracota suave y detalles de huellas' })
+  gatitos: Object.freeze({ id: 'gatitos', label: 'Gatitos', description: 'Tonos cálidos, perfiles con orejas y una esfera de trazos finos' })
 });
 
 export const ALLOWED_VISUAL_THEMES = Object.freeze(Object.keys(VISUAL_THEMES));
