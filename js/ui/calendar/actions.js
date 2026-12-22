@@ -390,7 +390,7 @@ export async function requestLibres(dates) {
   const cfgNow = effectiveConfig(s);
   // por orden: la guardia abierta más antigua (las cerradas ya no deben días);
   // las del año pasado entran cuando el cuadrante da lo que quedó pendiente
-  const open = guardsOfYear(s.ledger, s.balances.year, cfgNow.diasPorGuardia ?? 5, todayISO(), cfgNow.libresExentos || [])
+  const open = guardsOfYear(s.ledger, s.balances.year, cfgNow.diasPorGuardia ?? 5, todayISO(), cfgNow.libresExentos || [],cfgNow.decisions)
     .filter(t => t.worked && !t.cerrada && t.total - t.used > 0);
   const plan = planFreeDayRequest({
     dates,

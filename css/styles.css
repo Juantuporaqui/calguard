@@ -5327,3 +5327,17 @@ html[data-theme="gatitos"] .sheet {
 html[data-theme="gatitos"] #toast-container .toast {
   border-radius: 20px;
 }
+
+/* Intervenciones de Jefatura */
+.jd-tools {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-block:8px 14px}
+.jd-form,.jd-history,.jd-help {display:grid; gap:12px; margin-block:12px}
+.jd-form :is(select,input,textarea),[data-chief],[data-repo] {display:block; width:100%; min-width:0; color:var(--ink); background:var(--card); border:1px solid var(--card-border); padding:12px; border-radius:12px; font:inherit}
+.jd-row,.jd-notice {display:grid; gap:5px; padding:13px; border:1px solid var(--card-border); border-inline-start:4px solid var(--accent); background:var(--brand-soft); color:var(--ink); border-radius:12px; text-align:left; overflow-wrap:anywhere}
+.jd-row p {margin:0}
+.jd-notice {width:100%; cursor:pointer; font:inherit}
+.jd-row small,.jd-notice small,.jd-form small {color:var(--muted)}
+.jd-row button {justify-self:start}
+.jd-mark .day-num {text-decoration:underline double; text-decoration-color:var(--accent); text-underline-offset:3px}
+[data-filter][aria-pressed="true"] {background:var(--brand-soft); color:var(--brand-ink)}
+[data-jpanel] [data-alerts][hidden],.jd-form [hidden] {display:none}
+.jefa-views {flex-wrap:wrap}

@@ -57,6 +57,7 @@ export function bindGroup(root) {
   $('grp-check')?.addEventListener('click', async () => { await pullSharedCuadrante({ force: true }); refresh(); });
   $('grp-forget')?.addEventListener('click', async () => {
     await setGroupPassword(null);
+    Actions.setDecisions(null);
     Actions.showToast('Contraseña olvidada: el cuadrante ya no se descargará solo');
     refresh();
   });

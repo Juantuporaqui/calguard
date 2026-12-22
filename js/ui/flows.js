@@ -5,6 +5,7 @@
  * accounting from the cuadrante, syncing with the group cuadrante.
  */
 
+import {savedDecisions,receiveDecisions} from '../domain/decisionSync.js';
 import { diffDays, changedDaysText, guardChangeTexts } from './syncReport.js';
 import { saveLastChanges } from './alertPrefs.js';
 import { getState, Actions, effectiveConfig, subscribe } from '../state/store.js';
@@ -170,7 +171,18 @@ export async function linkActiveProfileTo(person) {
 // it can always be changed from the profile sheet or Ajustes → Mi perfil.
 
 /** Load the group's compensations (published with the cuadrante) into the state. */
+export async function refreshDecisions(){
+  try {
+    const book=await receiveDecisions();
+    if(book && book.rev!==getState().decisionBook?.rev) Actions.setDecisions(book);
+    return true;
+  } catch { return false; }
+}
+
 export async function loadGroupComps() {
+  if(!getState().decisionBook) {
+    try {const saved=await savedDecisions();if(saved) Actions.setDecisions(saved);} catch { /* no readable cache */ }
+  }
   try { Actions.setConfig({ groupComps: await getGroupComps(), groupOrden: await getGroupOrden() }); } catch { /* none yet */ }
 }
 
@@ -449,6 +461,7 @@ export async function pullSharedCuadrante({ force = false, throttleMs = 0, repla
   if (!force && throttleMs && Date.now() - lastPull < throttleMs) return null;
   lastPull = Date.now();
   const r = await pullPublished({ force, replaceLocal });
+  if(r && r.code!=='BAD_PASSWORD') void refreshDecisions();
   // para el estado del cuadrante («Actualizado hace 2 h»): la última vez que se pudo comprobar
   if (r && (r.updated || r.publishedAt)) {
     try { localStorage.setItem('calguard-cq-checked', new Date().toISOString()); } catch { /* modo privado */ }
@@ -612,6 +625,8 @@ export async function refreshEverything() {
     await withBusy('Actualizando…', async () => {
       if (hasKey) {
         pulled = await pullPublished({ force: false });
+        if(pulled?.code!=='BAD_PASSWORD' && !await refreshDecisions() && getState().decisionBook)
+          Actions.showToast('Sin conexión con Jefatura. Se mantiene la última copia.');
         if (pulled?.updated) { notifyCuadranteChanged(); await loadGroupComps(); }
       }
       const p = getState().activeProfile;

@@ -25,6 +25,7 @@
  *    tal en vez de restarlo de lo generado este año, y el panel lo avisa.
  */
 
+import {activeEvents,adjustLedger,sharedExemptions} from './decisions.js';
 import { getWeekDates, isWeekend, todayISO } from './rules.js';
 import { isWithinYearAfter, guardYear, movementYear, guardWeeksFromDays, hasFestivoRate, classifyIncWeeks, addDaysISO } from './reconcile.js';
 import { eventItems, eventTitle, EVENT_KINDS } from './events.js';
@@ -110,11 +111,15 @@ export function computeBalances(days, ledger, config, opts = {}) {
   const today = opts.today || todayISO();
   const year = opts.year || Number(today.slice(0, 4));
   const y = String(year);
+  const active = activeEvents(config.decisions);
+  const changes = active.filter(e=>e.date.startsWith(y));
+  const delta = k => changes.reduce((n,e)=>n+(e.kind===k ? e.amount : 0),0);
+  ledger = adjustLedger(ledger,active);
   const carry = getCarryover(config, year);
   const currentMonday = getWeekDates(today)[0];
 
   // ── Libres (ledger) ──
-  let generados = 0, porGenerar = 0, ajustes = 0;
+  let generados = 0, porGenerar = 0, ajustes = delta('libres');
   let libresAntes = 0, libresDisfrutados = 0, libresReservados = 0;
   const realWeeks = new Set();
   const plannedWeeks = new Set();
@@ -122,7 +127,7 @@ export function computeBalances(days, ledger, config, opts = {}) {
   const yearCredits = [];
   const yearDebits = [];
   const reservadosFechas = [];
-  const exentos = new Set(config.libresExentos || []);
+  const exentos = new Set(sharedExemptions(config));
   const concedidosFechas = [];
   const porConcepto = new Map();   // libres por otro motivo (juicio, elecciones…): no gastan guardias
   const prevDebits = [];           // libres de este año que compensan guardias del año anterior
@@ -186,7 +191,7 @@ export function computeBalances(days, ledger, config, opts = {}) {
   const autoCarry = auto
     ? prevCredits.reduce((sum, c) => sum + Math.max(0, c.carry
       ? Number(c.carried) || 0
-      : (c.amount || 0) - ledger.filter(d => d.kind === 'DEBIT' && d.category === 'LIBRE' && !d.concepto && d.dateISO < yearStart && debitOf(d, c)).length), 0)
+      : (c.amount || 0) - ledger.filter(d => d.kind === 'DEBIT' && d.category === 'LIBRE' && !d.concepto && d.dateISO < yearStart && !exentos.has(d.dateISO) && debitOf(d, c)).length), 0)
     : 0;
   const carryTotal = manual ? carry.libres : autoCarry;
   // days of the previous year's guards beyond what they owed (a guard paid
@@ -225,7 +230,7 @@ export function computeBalances(days, ledger, config, opts = {}) {
   // Per guard: days taken in advance against a guard still to be done are
   // covered by it (not by the guards already done), and days left on a guard
   // earlier than one already fully taken are closed (compensated in order)
-  const tiles = guardTiles(ledger, year, config.diasPorGuardia ?? 5, today, config.libresExentos || [])
+  const tiles = guardTiles(ledger, year, config.diasPorGuardia ?? 5, today, [...exentos], active)
     .filter(t => !t.prevYear || auto);
   const adelantados = tiles.filter(t => !t.prevYear && !t.worked).reduce((sum, t) => sum + t.used, 0);
   const porGenerarLibres = tiles.filter(t => !t.prevYear && !t.worked).reduce((sum, t) => sum + Math.max(0, t.total - t.used), 0);
@@ -364,13 +369,13 @@ export function computeBalances(days, ledger, config, opts = {}) {
     today,
     libres,
     ap: quotaBalance({
-      cupo: toNumber(config.asuntosAnuales, 8),
+      cupo: toNumber(config.asuntosAnuales, 8) + delta('ap'),
       arrastre: Math.max(apNoted.size, carry.ap),
       antes: apAntes,
       disfrutados: apPasados,
       planificados: apFuturos,
       pastDates: apPastDates,
-      estimate: year < 2027 && carry.ap === 0 && !carry.primerAP && !apNoted.size,
+      estimate: !delta('ap') && year < 2027 && carry.ap === 0 && !carry.primerAP && !apNoted.size,
       currentNotes: apCurrent,
       caduca: caducaAP,
       today,
@@ -378,13 +383,13 @@ export function computeBalances(days, ledger, config, opts = {}) {
       futureDates: apFutureDates
     }),
     vacaciones: quotaBalance({
-      cupo: toNumber(config.vacacionesAnuales, 25),
+      cupo: toNumber(config.vacacionesAnuales, 25) + delta('vacaciones'),
       arrastre: Math.max(vacNoted.size, carry.vacaciones),
       antes: vacAntes,
       disfrutados: vacPasados,
       planificados: vacFuturos,
       pastDates: vacPastDates,
-      estimate: year < 2027 && carry.vacaciones === 0 && !carry.primerVac && !vacNoted.size,
+      estimate: !delta('vacaciones') && year < 2027 && carry.vacaciones === 0 && !carry.primerVac && !vacNoted.size,
       currentNotes: vacCurrent,
       antesDates: vacAntesDates,
       futureDates: vacFutureDates
@@ -567,7 +572,7 @@ export function orderTiles(tiles) {
  * Every guard of the year (and last year's ones carried over), with what was
  * taken from each and the order closure applied.
  */
-function guardTiles(ledger, year, daysPerGuard = 5, today = todayISO(), exentos = []) {
+function guardTiles(ledger, year, daysPerGuard = 5, today = todayISO(), exentos = [], active = []) {
   const y = String(year);
   const skip = new Set(exentos);
   const debits = ledger.filter(m => m.kind === 'DEBIT' && m.category === 'LIBRE' && m.sourceRef && !m.concepto && !skip.has(m.dateISO));
@@ -604,10 +609,18 @@ function guardTiles(ledger, year, daysPerGuard = 5, today = todayISO(), exentos 
   const prev = credits
     .filter(m => (m.carry || m.origin === 'cuadrante') && movementYear(m) === Number(y) - 1)
     .map(m => tile(m, true));
-  return orderTiles([
+  const tiles = orderTiles([
     ...prev,
     ...credits.filter(m => movementYear(m) === Number(y)).map(m => tile(m, false))
   ].sort((a, b) => a.dateISO.localeCompare(b.dateISO)));
+  for(const t of tiles) {
+    if(t.worked && !t.cerrada && t.used<t.total && active.some(e=>e.kind==='close'&&e.date===t.dateISO)){
+      t.cerrada=true;
+      t.byChief=true;
+      t.cerradosDias=t.total-t.used;
+    }
+  }
+  return tiles;
 }
 
 /**
@@ -618,7 +631,8 @@ function guardTiles(ledger, year, daysPerGuard = 5, today = todayISO(), exentos 
  * @param {number} daysPerGuard
  * @param {string} [today]
  */
-export function guardsOfYear(ledger, year, daysPerGuard = 5, today = todayISO(), exentos = []) {
-  return guardTiles(ledger, year, daysPerGuard, today, exentos)
+export function guardsOfYear(ledger, year, daysPerGuard = 5, today = todayISO(), exentos = [], decisions = []) {
+  const active=activeEvents(decisions);
+  return guardTiles(adjustLedger(ledger,active), year, daysPerGuard, today, sharedExemptions({libresExentos:exentos,decisions}),active)
     .filter(t => !t.prevYear || t.requested + t.enjoyedDates.length > 0 || (t.used < t.total && !t.cerrada));
 }

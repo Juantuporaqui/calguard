@@ -16,6 +16,7 @@ import { openCompensaciones } from './compensaciones.js';
 import { loadGroupCuadrante } from '../domain/groupCuadrante.js';
 import { startPedirDias, startPedirAsuntos, startPedirVacaciones, markLibresConcedidos } from './calendar.js';
 import { avatarHTML, quickBackup, backupReminderDue, daysSinceBackup, pullSharedCuadrante, askWhoAmI } from './flows.js';
+import {noticeHTML,bindNotice} from './decisions.js';
 import { openSheet } from './sheet.js';
 import { esc } from './utils.js';
 import { icon, eventKindIcon } from './icons.js';
@@ -216,7 +217,7 @@ function openGuardSheet(g) {
         <div class="mini-stat"><strong>${g.requested}</strong><span>pedidos</span></div>
         <div class="mini-stat"><strong>${g.cerrada ? 0 : g.worked ? libres : '—'}</strong><span>${g.cerrada ? `cerrada ${infoBtn('guardia-cerrada')}` : g.worked ? 'por disfrutar' : 'aún no generados'}</span></div>
       </div>
-      ${g.cerrada ? `<p class="quota-warn">Guardia cerrada: ${plural(g.cerradosDias, 'día sin coger ya no cuenta', 'días sin coger ya no cuentan')}, porque después se compensó entera la ${g.cerradaPor ? `del ${fmtShort(g.cerradaPor)}${g.cerradaPor.slice(0, 4) !== monday.slice(0, 4) ? ` de ${g.cerradaPor.slice(0, 4)}` : ''}` : 'siguiente'}. Los días se gastan por orden: de la guardia más antigua a la más reciente.</p>` : ''}
+      ${g.byChief?'<p class="quota-warn">Guardia cerrada por Jefatura.</p>':g.cerrada ? `<p class="quota-warn">Guardia cerrada: ${plural(g.cerradosDias, 'día sin coger ya no cuenta', 'días sin coger ya no cuentan')}, porque después se compensó entera la ${g.cerradaPor ? `del ${fmtShort(g.cerradaPor)}${g.cerradaPor.slice(0, 4) !== monday.slice(0, 4) ? ` de ${g.cerradaPor.slice(0, 4)}` : ''}` : 'siguiente'}. Los días se gastan por orden: de la guardia más antigua a la más reciente.</p>` : ''}
       ${incNotes.length ? `<p class="sheet-hint">Cuadrante: ${incNotes.map(n => `«${esc(n)}»`).join(' · ')}</p>` : ''}
       ${g.excede ? `<p class="quota-warn">Esta guardia da ${plural(g.total, 'día', 'días')} y tiene ${g.used} asignados según las notas del cuadrante. Conviene revisarlo.</p>` : ''}
       ${before ? `<p class="sheet-hint">${plural(before, 'día disfrutado', 'días disfrutados')} en ${monday.slice(0, 4)}, antes del 1 de enero.</p>` : ''}
@@ -260,11 +261,11 @@ export function renderDashboard(container) {
   const todayTags = dayMap.get(today)?.tags || [];
   const weeks = stripWeeks(today);
   const events = upcomingEvents(state.days, today, { limit: 5, separateFestivos: hasFestivoRate(cfg) });
-  const guards = guardsOfYear(state.ledger, year, cfg.diasPorGuardia ?? 5, today, cfg.libresExentos || []);
+  const guards = guardsOfYear(state.ledger, year, cfg.diasPorGuardia ?? 5, today, cfg.libresExentos || [],cfg.decisions);
   const allAlerts = activeAlerts(buildAlerts(b, {
     year,
     carry: cfg.carryovers?.[String(year)] || null,
-    overGuards: guardsOfYear(state.ledger, year, cfg.diasPorGuardia ?? 5, today, cfg.libresExentos || []).filter(g => g.excede),
+    overGuards: guardsOfYear(state.ledger, year, cfg.diasPorGuardia ?? 5, today, cfg.libresExentos || [],cfg.decisions).filter(g => g.excede),
     lastChanges: lastChanges()
   }), dismissedAlerts());
   const now = new Date();
@@ -297,6 +298,7 @@ export function renderDashboard(container) {
         <p class="hero-stale" id="dash-stale" hidden></p>
       </section>
 
+      ${noticeHTML(cfg.decisions)}
       <section class="dash-empty" id="dash-empty" aria-label="Para empezar" ${lastEmpty ? '' : 'hidden'}>${emptyHTML(lastEmpty)}</section>
 
       ${allAlerts.length ? `
@@ -440,6 +442,7 @@ export function renderDashboard(container) {
     card.addEventListener('keydown', e => { if (e.target === card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); } });
   });
   container.querySelector('#dash-comps')?.addEventListener('click', () => openCompensaciones());
+  bindNotice(container,cfg.decisions);
   paintEmpty(container);
   // the chief and the administrator: everyone's days, one tap from Inicio (small chip in the hero)
   import('./jefatura.js').then(async m => {

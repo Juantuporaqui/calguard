@@ -10,6 +10,8 @@
  * uno. Lo que alguien apunte solo en su móvil no aparece aquí.
  */
 
+import {decisionsFor,activeEvents} from '../domain/decisions.js';
+import {openDecision,historyHTML,bindHistory,openAccess,importProposal} from './decisions.js';
 import { getState, Actions } from '../state/store.js';
 import { loadGroupCuadrante, currentRoster, canonicalPerson, entriesForPerson } from '../domain/groupCuadrante.js';
 import { buildFichas, unflattenSettings, ownProfile, hasJefatura, jefaturaStatus } from '../domain/fichas.js';
@@ -22,7 +24,7 @@ import { getGroupComps, setGroupComps, getGroupOrden, setGroupOrden } from '../d
 import { todayISO, formatDMY, getWeekDates } from '../domain/rules.js';
 import { openSheet, confirmDialog } from './sheet.js';
 import { openAddComp } from './compensaciones.js';
-import { canPublish, publishSharedCuadrante, avatarHTML, syncNow } from './flows.js';
+import { refreshDecisions, canPublish, publishSharedCuadrante, avatarHTML, syncNow } from './flows.js';
 import { esc } from './utils.js';
 import { icon } from './icons.js';
 import { indexCuadrante, guardsByWeek, whoListHTML, listDates } from './cuadranteView.js';
@@ -61,25 +63,25 @@ function jefaturaWhoHTML(data) {
  * Everyone's accounting for the current year, from the group cuadrante (pure
  * functions; nothing is written).
  */
-export async function groupAccounts({ overrides = {}, only = null } = {}) {
+export async function groupAccounts({ overrides = {}, only = null, selectedYear = null } = {}) {
   const data = await loadGroupCuadrante();
   if (!data?.entries?.length) return null;
   const s = getState();
   const escalafon = s.config.escalafonOrder || [];
   const roster = currentRoster(data.names, escalafon);
   // the fichas as published, with the ones edited on this device on top
-  const fichas = { ...(data.fichas || {}), ...buildFichas(s.profiles) };
+  const fichas = await canPublish() ? { ...(data.fichas || {}), ...buildFichas(s.profiles) } : (data.fichas || {});
   const groupComps = s.config.groupComps || [];
   const orden = s.config.groupOrden || {};
   const today = todayISO();
-  const year = Number(today.slice(0, 4));
+  const year = selectedYear || Number(today.slice(0, 4));
   const desde = `${year}-01-01`;
   const { groupComps: _g, groupOrden: _o, compensaciones: _c, meProfileId: _m, pinHash: _p, ...base } = s.config;
   const configs = {};
   for (const person of roster) {
     const values = Object.fromEntries(Object.entries(fichas[person]?.values || {}).filter(([, v]) => v !== null && v !== undefined));
     const ordenDesde = Object.prototype.hasOwnProperty.call(overrides, person) ? overrides[person] : (orden[person] || null);
-    configs[person] = { ...unflattenSettings(base, values), compensaciones: compsForPerson(groupComps, person), ordenDesde };
+    configs[person] = { ...unflattenSettings(base, values), decisions:decisionsFor(s.decisionBook?.events,person), compensaciones: compsForPerson(groupComps, person), ordenDesde };
   }
   const ctx = groupNoteContext(data.entries, {
     canonical: n => canonicalPerson(n, escalafon), configs, extraConcepts: customConcepts(groupComps)
@@ -92,9 +94,9 @@ export async function groupAccounts({ overrides = {}, only = null } = {}) {
       profileId: person, desde, config, hints
     });
     const ledger = movementsFromPlan(r.plan, { profileId: person });
-    const b = computeBalances(r.newDays, ledger, config, { today });
-    const guards = guardsOfYear(ledger, year, config.diasPorGuardia ?? 5, today, config.libresExentos || []);
-    return { person, b, guards, hints, days: r.newDays, ledger, ordenDesde: config.ordenDesde || null };
+    const b = computeBalances(r.newDays, ledger, config, { today, year });
+    const guards = guardsOfYear(ledger, year, config.diasPorGuardia ?? 5, today, config.libresExentos || [], config.decisions);
+    return { person, config, rev:s.decisionBook?.rev, b, guards, hints, days: r.newDays, ledger, ordenDesde: config.ordenDesde || null };
   });
 }
 
@@ -102,18 +104,40 @@ function pendingGuards(a) {
   return a.guards.filter(g => g.worked && !g.cerrada && g.total - g.used > 0).map(g => ({ ...g, left: g.total - g.used }));
 }
 
-function issuesOf(a) {
+function rawIssues(a) {
   const out = [];
   const L = a.b.libres;
+  for(const [k,name] of [['ap','AP'],['vacaciones','Vacaciones'],['libres','Libres']]){
+    if(a.b[k].disponibles<0) out.push(name+' con saldo negativo ('+a.b[k].disponibles+')');
+  }
+  const ap=a.b.ap;
+  if(ap.arrastreRestante>0 && ap.caduca && Date.parse(ap.caduca)-Date.parse(a.b.today)<=30*86400000)
+    out.push(ap.arrastreRestante+' AP pendientes hasta el '+formatDMY(ap.caduca));
+  for(const e of activeEvents(a.config.decisions).filter(e=>e.date.startsWith(String(a.b.year)))){
+    const ch=a.days.find(d=>d.dateISO===e.date)?.tags.find(t=>t.type==='LIBRE');
+    if(ch && ['exempt','assign'].includes(e.kind) && e.note!==undefined && (ch.meta?.note||'')!==e.note)
+      out.push('Nota de CH modificada el '+short(e.date)+'. Comprueba si el Excel ya incorpora la corrección.');
+    if(['exempt','assign'].includes(e.kind)&&!a.days.some(d=>d.dateISO===e.date&&d.tags.some(t=>t.type==='LIBRE')))
+      out.push('El CH del '+short(e.date)+' ya no aparece en el Excel. Revisa el ajuste.');
+    if(['assign','close'].includes(e.kind)&&!a.guards.some(g=>g.dateISO===(e.guard||e.date)))
+      out.push('No consta la guardia del '+short(e.guard||e.date)+' vinculada a un ajuste.');
+  }
+  if(L.sinGuardia?.length) out.push('Arrastre estimado sin guardia confirmada ('+list(L.sinGuardia)+')');
   if (L.sinCubrir?.length) out.push(`${L.sinCubrir.length === 1 ? '1 libre' : `${L.sinCubrir.length} libres`} sin guardia que lo cubra (${list(L.sinCubrir)})`);
   for (const g of a.guards.filter(x => x.excede)) out.push(`guardia del ${short(g.dateISO)}${g.prevYear ? ` de ${g.dateISO.slice(0, 4)}` : ''} con ${g.used} días (da ${g.total})`);
   const closed = new Set((L.cerradas || []).map(c => c.dateISO));
   for (const u of a.hints.undecided || []) {
     if (u.monday >= `${a.b.year - 1}-01-01` && !closed.has(u.monday)) out.push(`fin de semana del ${short(getWeekDates(u.monday)[5])} repartido con ${u.with.map(displayName).join(', ')} y sin notas: ¿de quién es la guardia?`);
   }
-  const unmatched = (a.hints.unmatched || []).filter(u => u.date.startsWith(String(a.b.year)));
+  const fixed=new Set(activeEvents(a.config.decisions).filter(e=>['exempt','assign'].includes(e.kind)).map(e=>e.date));
+  const unmatched = (a.hints.unmatched || []).filter(u => u.date.startsWith(String(a.b.year))&&!fixed.has(u.date));
   if (unmatched.length) out.push(`${unmatched.length === 1 ? '1 CH' : `${unmatched.length} CH`} con nota que no cita guardia (${list(unmatched.map(u => u.date))})`);
   return out;
+}
+
+function issuesOf(a) {
+  const reviewed=new Set(activeEvents(a.config.decisions).filter(e=>e.kind==='review'&&e.date.startsWith(String(a.b.year))).map(e=>e.issue));
+  return rawIssues(a).filter(issue=>!reviewed.has(issue));
 }
 
 /** «Quién está hoy / esta semana»: la misma lista que el cuadrante. */
@@ -129,29 +153,38 @@ async function whoIsOnHTML() {
 }
 
 /** The Jefatura sheet. */
-export async function openJefatura() {
+export async function openJefatura(selectedYear = null) {
   if (!(await canSeeJefatura())) { Actions.showToast('Solo para la jefatura y el administrador'); return; }
   Actions.setBusy('Calculando los días de cada uno…');
   let accounts;
-  try { accounts = await groupAccounts(); } finally { Actions.setBusy(null); }
+  const fresh=await refreshDecisions();
+  try { accounts = await groupAccounts({selectedYear}); } finally { Actions.setBusy(null); }
   if (!accounts) { Actions.showToast('Primero carga o recibe el cuadrante del grupo'); return; }
   const admin = await canPublish();
-  const year = accounts[0]?.b.year;
+  const year = accounts[0]?.b.year || Number(todayISO().slice(0,4));
+  const all=getState().decisionBook?.events || [];
+  const count=accounts.filter(a=>issuesOf(a).length).length;
   const groupComps = await getGroupComps();
   const who = admin ? jefaturaWhoHTML(await loadGroupCuadrante().catch(() => null)) : '';
   const whoHTML = await whoIsOnHTML();
   openSheet({
     title: `Jefatura · ${year}`,
     body: `
+      <div class="jd-tools"><button class="btn btn-sm" data-year="-1">‹ ${year-1}</button><button class="btn btn-sm" data-access>Acceso de edición</button><button class="btn btn-sm" data-year="1">${year+1} ›</button></div>
+      ${fresh?'':'<p class="notice notice-warn">No se han podido verificar los ajustes. Última copia local.</p>'}
+      ${admin?'<button class="btn btn-sm" data-proposal>Importar propuesta</button>':''}
       <div class="segmented jefa-views" role="group" aria-label="Vista">
         <button type="button" class="seg-btn active" data-jview="pend" aria-pressed="true">Pendientes</button>
         <button type="button" class="seg-btn" data-jview="who" aria-pressed="false">Quién está</button>
+        <button type="button" class="seg-btn" data-jview="history" aria-pressed="false">Historial</button>
       </div>
+      <div data-jpanel="history" hidden>${historyHTML(all, false)}</div>
       <div data-jpanel="who" hidden>
         <p class="sheet-hint">Quién está de guardia, libra o está de vacaciones hoy y esta semana.</p>
         ${whoHTML}
       </div>
       <div data-jpanel="pend">
+      <button class="btn btn-sm" data-filter aria-pressed="false">Por revisar · ${count} de ${accounts.length}</button>
       <p class="sheet-hint">Días que cada uno tiene por disfrutar y por qué, según el cuadrante publicado y sus notas.</p>
       ${who}
       <ul class="jefa-list">
@@ -161,13 +194,14 @@ export async function openJefatura() {
           const guardDays = pg.reduce((n, g) => n + g.left, 0);
           const comps = (L.compensaciones || []).filter(c => c.pendientes > 0);
           const issues = issuesOf(a);
-          return `<li><button type="button" class="jefa-row ${L.disponibles < 0 ? 'neg' : ''}" data-person="${esc(a.person)}">
+          return `<li data-alerts="${issues.length}"><button type="button" class="jefa-row ${L.disponibles < 0 ? 'neg' : ''}" data-person="${esc(a.person)}">
             ${avatarHTML(a.person)}
             <span class="jefa-main">
               <strong>${esc(displayName(a.person))}</strong>
               <small>${guardDays ? `${plural(guardDays, 'día', 'días')} de ${pg.length === 1 ? '1 guardia' : `${pg.length} guardias`}` : 'Guardias al día'}${comps.map(c => ` · ${fmtDias(c.pendientes)} ${esc(c.label.toLowerCase())}`).join('')}</small>
-              ${(L.cerradas || []).length ? `<small>${plural(L.cerradas.reduce((n, c) => n + c.dias, 0), 'día cerrado', 'días cerrados')} por orden</small>` : ''}
+              ${(L.cerradas || []).length ? `<small>${plural(L.cerradas.reduce((n, c) => n + c.dias, 0), 'día cerrado', 'días cerrados')}</small>` : ''}
               <small>Asuntos propios ${a.b.ap.disponibles} · Vacaciones ${a.b.vacaciones.disponibles}${L.reservados ? ` · ${L.reservados} pedidos` : ''}</small>
+              ${a.config.decisions.some(e=>e.date.startsWith(String(year)))?'<small>◆ Intervención de Jefatura</small>':''}
               ${issues.length ? `<small class="jefa-warn">⚠ ${issues.length === 1 ? '1 cosa' : `${issues.length} cosas`} que revisar</small>` : ''}
             </span>
             <span class="jefa-num"><b>${fmtDias(L.disponibles)}</b><small>para pedir</small></span>
@@ -187,12 +221,21 @@ export async function openJefatura() {
          <button type="button" class="btn btn-primary" data-act="publish">Publicar</button>`
       : '',
     onMount(root, close) {
+      root.querySelector('[data-proposal]')?.addEventListener('click',()=>importProposal(groupAccounts,y=>{close();openJefatura(y);}));
+      root.querySelector('[data-access]').onclick=()=>openAccess(admin);
+      root.querySelectorAll('[data-year]').forEach(x=>x.onclick=()=>{close();openJefatura(year+Number(x.dataset.year));});
+      root.querySelector('[data-filter]').onclick=ev=>{
+        const on=ev.currentTarget.getAttribute('aria-pressed')!=='true';
+        ev.currentTarget.setAttribute('aria-pressed',String(on));
+        ev.currentTarget.textContent=on?'Ver toda la plantilla':'Por revisar · '+count+' de '+accounts.length;
+        root.querySelectorAll('[data-alerts="0"]').forEach(x=>x.hidden=on);
+      };
       root.querySelectorAll('[data-jview]').forEach(b => b.addEventListener('click', () => {
         root.querySelectorAll('[data-jview]').forEach(x => { const on = x === b; x.classList.toggle('active', on); x.setAttribute('aria-pressed', String(on)); });
         root.querySelectorAll('[data-jpanel]').forEach(p => { p.hidden = p.dataset.jpanel !== b.dataset.jview; });
       }));
       root.querySelectorAll('[data-person]').forEach(b => b.addEventListener('click', () => {
-        openPersonDetail(accounts.find(a => a.person === b.dataset.person), { admin });
+        openPersonDetail(accounts.find(a => a.person === b.dataset.person), { admin, reload:()=>{close();openJefatura(year);} });
       }));
       root.querySelector('[data-act="add"]')?.addEventListener('click', () => { close(); openAddComp({ group: true, concepto: 'elecciones', onDone: () => openJefatura() }); });
       root.querySelector('[data-act="publish"]')?.addEventListener('click', async () => { close(); await publishSharedCuadrante(); });
@@ -210,11 +253,12 @@ export async function openJefatura() {
 }
 
 /** One person's detail: pending guards, compensations, quotas and what to check. */
-function openPersonDetail(a, { admin = false } = {}) {
+function openPersonDetail(a, { admin = false, reload } = {}) {
   if (!a) return;
   const L = a.b.libres;
   const pg = pendingGuards(a);
   const issues = issuesOf(a);
+  a.issues=issues;
   const implicit = (L.porConcepto || []).filter(c => !(L.compensaciones || []).some(x => x.concepto === c.concepto));
   openSheet({
     title: displayName(a.person),
@@ -225,6 +269,8 @@ function openPersonDetail(a, { admin = false } = {}) {
         <div class="mini-stat"><strong>${a.b.vacaciones.disponibles}</strong><span>vacaciones</span></div>
       </div>
       ${issues.length ? `<div class="notice notice-warn"><span>${issues.map(esc).join('<br>')}</span></div>` : ''}
+      <button class="btn btn-primary" data-decision>Ajustar días · ${a.b.year}</button>
+      ${historyHTML(a.config.decisions.filter(e=>e.date.startsWith(String(a.b.year))),true)}
       <h4 class="qd-title">Guardias con días pendientes</h4>
       ${pg.length ? `<ul class="gd-list">${pg.map(g => `
         <li class="gd-item on"><span class="gd-dot" aria-hidden="true"></span>
@@ -232,9 +278,9 @@ function openPersonDetail(a, { admin = false } = {}) {
           <small>${plural(g.left, 'pendiente', 'pendientes')} de ${g.total}</small></li>`).join('')}</ul>`
         : '<p class="sheet-hint">Ninguna: ha disfrutado o pedido todos los días de sus guardias.</p>'}
       ${L.reservados ? `<p class="sheet-hint">Ya pedidos: ${list(L.reservadosFechas)}.</p>` : ''}
-      ${(L.cerradas || []).length ? `<h4 class="qd-title">Guardias cerradas por orden</h4><ul class="gd-list">${L.cerradas.map(c => `
+      ${(L.cerradas || []).length ? `<h4 class="qd-title">Guardias cerradas</h4><ul class="gd-list">${L.cerradas.map(c => `
         <li class="gd-item prev"><span class="gd-dot" aria-hidden="true"></span>
-          <span>${c.festivo ? `Festivo ${short(c.dateISO)}` : `Semana del ${short(c.dateISO)}`}${c.prevYear ? ` de ${c.dateISO.slice(0, 4)}` : ''}<br><small class="gd-note">después se compensó entera la del ${short(c.por)}${c.por.slice(0, 4) !== c.dateISO.slice(0, 4) ? ` de ${c.por.slice(0, 4)}` : ''}</small></span>
+          <span>${c.festivo ? `Festivo ${short(c.dateISO)}` : `Semana del ${short(c.dateISO)}`}${c.prevYear ? ` de ${c.dateISO.slice(0, 4)}` : ''}<br><small class="gd-note">${c.por?'Compensada después la del '+short(c.por):'Cerrada por Jefatura'}${(c.por||c.dateISO).slice(0, 4) !== c.dateISO.slice(0, 4) ? ` de ${c.por.slice(0, 4)}` : ''}</small></span>
           <small>${plural(c.dias, 'día no cuenta', 'días no cuentan')}</small></li>`).join('')}</ul>
         <p class="sheet-hint">Los días se gastan por orden. Si alguno de estos sí está pendiente, apúntalo como compensación para esa persona.</p>` : ''}
       ${a.ordenDesde ? `<div class="orden-box">
@@ -254,6 +300,9 @@ function openPersonDetail(a, { admin = false } = {}) {
       ${L.arrastreManualIgnorado != null ? `<p class="sheet-hint">Su ficha tiene ${plural(L.arrastreManualIgnorado, 'libre', 'libres')} de ${a.b.year - 1} apuntados a mano: no se usan, mandan los días del año pasado que salen del cuadrante.</p>` : ''}
       <p class="sheet-hint muted">Asuntos propios: ${a.b.ap.disfrutados} disfrutados, ${a.b.ap.planificados} pedidos de ${a.b.ap.cupo}${a.b.ap.delArrastre ? ` (+${a.b.ap.delArrastre} de ${a.b.year - 1})` : ''} · Vacaciones: ${a.b.vacaciones.disfrutados} + ${a.b.vacaciones.planificados} de ${a.b.vacaciones.cupo}.</p>`,
     onMount(root, close) {
+      const done=()=>{close();reload();};
+      root.querySelector('[data-decision]').onclick=()=>openDecision(a,admin,done);
+      bindHistory(root,a,admin,done);
       root.querySelector('[data-act="orden"]')?.addEventListener('click', () => openOrdenar(a));
       root.querySelector('[data-act="orden-lista"]')?.addEventListener('click', () => openOrdenLista(a));
       root.querySelector('[data-act="orden-quitar"]')?.addEventListener('click', async () => {

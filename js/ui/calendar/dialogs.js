@@ -4,6 +4,8 @@
  * juicio, «Otros eventos» y el selector de mes y año.
  */
 
+import {historyHTML} from '../decisions.js';
+import {activeEvents} from '../../domain/decisions.js';
 import { getState, Actions, effectiveConfig } from '../../state/store.js';
 import { formatDMY } from '../../domain/rules.js';
 import { EVENT_KINDS, eventItems, eventTitle, makeEventItem } from '../../domain/events.js';
@@ -42,6 +44,8 @@ export function openDaySheet(dateISO, hooks) {
   const state = getState();
   const tags = state.days.find(d => d.dateISO === dateISO)?.tags || [];
   const hasLibre = tags.some(t => t.type === 'LIBRE');
+  const jd=activeEvents(effectiveConfig(state).decisions).filter(e=>e.date===dateISO);
+  const controlled=jd.some(e=>['assign','exempt'].includes(e.kind));
   const libreExento = hasLibre && (effectiveConfig(state).libresExentos || []).includes(dateISO);
   const hasJuicio = tags.some(t => t.type === 'JUICIO' || (t.type === 'EVENTO' && eventItems([t]).some(ev => ev.kind === 'JUICIO')));
 
@@ -57,9 +61,10 @@ export function openDaySheet(dateISO, hooks) {
     title: longDate(dateISO),
     className: 'sheet-day',
     body: `
+      ${jd.length?historyHTML(jd,false):''}
       <section class="day-now" aria-label="Lo que hay este día">
         ${tags.length ? `<div class="ctx-events-list">${tags.map((t, i) => renderTagSummary(t, i, true)).join('')}</div>` : '<p class="muted">Nada apuntado este día.</p>'}
-        ${hasLibre ? `<p class="ctx-libre-for">${esc(libreAttribution(dateISO, state, libreExento))}</p>
+        ${hasLibre && !controlled ? `<p class="ctx-libre-for">${esc(libreAttribution(dateISO, state, libreExento))}</p>
           <div class="exento-row"><button type="button" class="btn btn-sm" data-act="exento">${uiIcon('gift', 'inline-icon')} ${libreExento ? 'Sí computa (quitar «concedido»)' : 'No computa: día concedido'}</button>${infoBtn('no-computa')}</div>` : ''}
         ${hasJuicio ? `<button type="button" class="btn btn-sm" data-act="comp-juicio">${eventKindIcon('JUICIO', 'inline-icon')} Me lo compensan (½ día)…</button>` : ''}
       </section>

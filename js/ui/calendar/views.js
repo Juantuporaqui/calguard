@@ -6,6 +6,7 @@
  */
 
 import { daysInMonth, firstDayOffset, todayISO, isWeekend, getWeekDates } from '../../domain/rules.js';
+import {activeEvents,sharedExemptions} from '../../domain/decisions.js';
 import { effectiveConfig } from '../../state/store.js';
 import { eventItems, eventTitle, eventSummary } from '../../domain/events.js';
 import { esc } from '../utils.js';
@@ -17,11 +18,13 @@ const WEEKDAYS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
 const WEEKDAYS_LONG = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
 
 /** Días del perfil activo por fecha (se rehace en cada pintado). */
+let marked=new Set();
 let dayIndex = new Map();
 let exentos = new Set();   // libres concedidos que no computan
 export function buildDayIndex(state) {
   dayIndex = new Map(state.days.map(d => [d.dateISO, d]));
-  exentos = new Set(effectiveConfig(state).libresExentos || []);
+  exentos = new Set(sharedExemptions(effectiveConfig(state)));
+  marked=new Set(activeEvents(effectiveConfig(state).decisions).map(e=>e.date));
 }
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -58,6 +61,7 @@ export function headerHTML({ view, title, selecting }) {
 function ariaLabel(dateISO, tags, today) {
   const d = new Date(dateISO + 'T12:00:00');
   let label = `${WEEKDAYS_LONG[(d.getDay() + 6) % 7]} ${d.getDate()} de ${MONTHS[d.getMonth()].toLowerCase()}`;
+  if(marked.has(dateISO)) label+=' · Ajuste de Jefatura';
   if (dateISO === today) label = `Hoy, ${label}`;
   if (tags.length) {
     label += ': ' + tags.map(t => (t.type === 'EVENTO' ? eventItems([t]).map(eventTitle).join(', ') : t.type === 'OTRO' && t.meta?.label ? t.meta.label : dayName(t.type))).join(', ');
@@ -98,6 +102,7 @@ function dayCellHTML(dateISO, today, opts = {}) {
     if (cls && !classes.includes(cls)) classes.push(cls);
   }
   const exento = tags.some(t => t.type === 'LIBRE') && exentos.has(dateISO);
+  if(marked.has(dateISO)) classes.push('jd-mark');
   if (exento) classes.push('libre-exento');
   const events = eventItems(tags);
   if (events.length) classes.push('has-evento');

@@ -9,6 +9,7 @@
  */
 
 import { toastDuration, enqueue, dismiss } from './toasts.js';
+import {decisionsFor} from '../domain/decisions.js';
 import { computeBalances, countersFromBalances } from '../domain/balances.js';
 import { compsForPerson, mergeComps } from '../domain/compensations.js';
 
@@ -99,6 +100,7 @@ export function effectiveConfig(s = state) {
   const who = String(s.activeProfile?.cuadranteName || '').toUpperCase();
   const orden = who ? Object.entries(s.config.groupOrden || {}).find(([p]) => String(p).toUpperCase() === who)?.[1] : null;
   merged.ordenDesde = orden || null;
+  if(s.decisionBook) merged.decisions=decisionsFor(s.decisionBook.events,who);
   return merged;
 }
 
@@ -109,7 +111,7 @@ function withDerived(s) {
 
 const DERIVED_TRIGGERS = new Set([
   'SET_PROFILE', 'SET_DATA', 'SET_DAYS', 'UPDATE_DAY', 'REMOVE_DAY_TAG',
-  'SET_LEDGER', 'ADD_LEDGER', 'REMOVE_LEDGER', 'SET_CONFIG', 'REFRESH_DERIVED'
+  'SET_LEDGER', 'ADD_LEDGER', 'REMOVE_LEDGER', 'SET_CONFIG', 'SET_DECISIONS', 'REFRESH_DERIVED'
 ]);
 
 /**
@@ -226,6 +228,7 @@ function reducer(s, type, payload) {
     case 'REMOVE_SERVICE':
       return { ...s, services: s.services.filter(sv => sv.id !== payload) };
 
+    case 'SET_DECISIONS': return { ...s, decisionBook:payload };
     case 'SET_CONFIG':
       return { ...s, config: { ...s.config, ...payload } };
 
@@ -326,6 +329,7 @@ export const Actions = {
   addService: (s) => dispatch('ADD_SERVICE', s),
   removeService: (id) => dispatch('REMOVE_SERVICE', id),
   refreshDerived: () => dispatch('REFRESH_DERIVED'),
+  setDecisions: book => dispatch('SET_DECISIONS',book),
   setConfig: (c) => dispatch('SET_CONFIG', c),
   setLocked: (l) => dispatch('SET_LOCKED', l),
   setTheme: (preference, dark) => dispatch('SET_THEME', { preference, dark }),

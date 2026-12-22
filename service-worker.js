@@ -4,7 +4,7 @@
  * Clean cache versioning
  */
 
-const CACHE_VERSION = 'calguard-v76';
+const CACHE_VERSION = 'calguard-v77';
 const SHARE_CACHE = 'calguard-shared'; // temp storage for Web Share Target files
 const ASSETS_TO_CACHE = [
   './',
@@ -95,6 +95,9 @@ const ASSETS_TO_CACHE = [
   './js/ui/fichasAdmin.js',
   './js/ui/compensaciones.js',
   './js/ui/jefatura.js',
+  './js/ui/decisions.js',
+  './js/domain/decisions.js',
+  './js/domain/decisionSync.js',
   './js/ui/biblioteca.js',
   './js/ui/markdown.js',
   './js/domain/library.js',
