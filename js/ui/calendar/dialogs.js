@@ -1,3 +1,4 @@
+import {mailButton,bindMail} from '../mail.js';
 /**
  * @module ui/calendar/dialogs
  * Hojas del calendario: la del día (lo que hay y qué apuntar), eventos,
@@ -46,7 +47,7 @@ export function openDaySheet(dateISO, hooks) {
   const tags=officialDays(state.days,decisions).find(d=>d.dateISO===dateISO)?.tags||[];
   if(protectedDates(decisions).has(dateISO)){
     const entries=activeEvents(decisions).filter(e=>protectedDates([e]).has(dateISO));
-    openSheet({title:longDate(dateISO),body:'<p class="jd-row">Protegido por Jefatura. Solo Jefatura o Administración puede cambiar esta decisión.</p>'+historyHTML(entries,false)});
+    openSheet({title:longDate(dateISO),onMount:root=>bindMail(root,dateISO),body:mailButton(true)+'<p class="jd-row">Protegido por Jefatura. Solo Jefatura o Administración puede cambiar esta decisión.</p>'+historyHTML(entries,false)});
     return;
   }
   const hasLibre = tags.some(t => t.type === 'LIBRE');
@@ -67,6 +68,7 @@ export function openDaySheet(dateISO, hooks) {
     title: longDate(dateISO),
     className: 'sheet-day',
     body: `
+      ${mailButton(true)}
       ${jd.length?historyHTML(jd,false):''}
       <section class="day-now" aria-label="Lo que hay este día">
         ${tags.length ? `<div class="ctx-events-list">${tags.map((t, i) => renderTagSummary(t, i, true)).join('')}</div>` : '<p class="muted">Nada apuntado este día.</p>'}
@@ -95,6 +97,7 @@ export function openDaySheet(dateISO, hooks) {
         </div>
       </details>`,
     onMount(root, close) {
+      bindMail(root,dateISO);
       root.querySelectorAll('[data-remove]').forEach(btn => btn.addEventListener('click', async () => {
         close();
         await removeOneTag(dateISO, btn.dataset.remove);

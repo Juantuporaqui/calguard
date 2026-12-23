@@ -37,15 +37,25 @@ export async function sendMobile(link,seq,revision,cipher){
   const d=await device();
   if(!endpoint||!d||d.fingerprint!==link.fingerprint)throw Error('Vincula este móvil desde Jefatura antes de guardar.');
   const challenge=await hash(JSON.stringify(['calguard-v1',link.channel,seq,revision,cipher]));
-  const c=await navigator.credentials.get({publicKey:{challenge,userVerification:'required',timeout:90000,
-    allowCredentials:[{type:'public-key',id:base64ToBytes(d.id)}]}});
-  const a=c.response;
-  const assertion={id:c.id,rawId:url64(c.rawId),type:c.type,clientExtensionResults:c.getClientExtensionResults(),
-    response:{clientDataJSON:url64(a.clientDataJSON),authenticatorData:url64(a.authenticatorData),signature:url64(a.signature),
-      ...(a.userHandle?{userHandle:url64(a.userHandle)}:{})}};
+  const assertion=await sign(d,challenge);
   const r=await fetch(endpoint+'/v1',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({channel:link.channel,seq,revision,key:d.key,cipher,assertion})});
   if(r.status===409)throw Error('Otra persona guardó antes. Actualiza el panel y revisa el saldo.');
   if(r.status===403)throw Error('Este móvil ya no está autorizado o hay cambios nuevos. Pulsa Actualizar.');
   if(!r.ok||(await r.json()).seq!==seq)throw Error('No se pudo confirmar el cambio. Pulsa Actualizar antes de repetirlo.');
+}
+
+export async function signMail(link,action){
+  const d=await device();
+  if(!d || d.fingerprint!==link.fingerprint)throw Error('Usa el móvil autorizado de Jefatura.');
+  const challenge=await hash(JSON.stringify(['calguard-mail',action]));
+  return {key:d.key,assertion:await sign(d,challenge)};
+}
+async function sign(d,challenge){
+  const c=await navigator.credentials.get({publicKey:{challenge,userVerification:'required',timeout:90000,
+    allowCredentials:[{type:'public-key',id:base64ToBytes(d.id)}]}});
+  const a=c.response;
+  return {id:c.id,rawId:url64(c.rawId),type:c.type,clientExtensionResults:c.getClientExtensionResults(),
+    response:{clientDataJSON:url64(a.clientDataJSON),authenticatorData:url64(a.authenticatorData),signature:url64(a.signature),
+      ...(a.userHandle?{userHandle:url64(a.userHandle)}:{})}};
 }

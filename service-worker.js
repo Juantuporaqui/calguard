@@ -4,7 +4,7 @@
  * Clean cache versioning
  */
 
-const CACHE_VERSION = 'calguard-v78';
+const CACHE_VERSION = 'calguard-v79';
 const SHARE_CACHE = 'calguard-shared'; // temp storage for Web Share Target files
 const ASSETS_TO_CACHE = [
   './',
@@ -45,6 +45,8 @@ const ASSETS_TO_CACHE = [
   './js/ui/renderer.js',
   './js/ui/nav.js',
   './js/ui/dashboard.js',
+  './js/ui/mail.js',
+  './js/domain/mail.js',
   './js/ui/calendar.js',
   './js/ui/calendar/views.js',
   './js/ui/calendar/selection.js',

@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS mailboxes (
+  channel TEXT NOT NULL, box TEXT NOT NULL, secret TEXT NOT NULL UNIQUE,
+  PRIMARY KEY(channel,box)
+);
+CREATE TABLE IF NOT EXISTS messages (
+  channel TEXT NOT NULL, box TEXT NOT NULL, thread TEXT NOT NULL,
+  seq INTEGER NOT NULL, kind TEXT NOT NULL, cipher TEXT NOT NULL,
+  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY(channel,box,thread,seq)
+);

@@ -1,3 +1,4 @@
+import {openMail} from './mail.js';
 /**
  * @module ui/jefatura
  * Apartado Jefatura (la jefa y el administrador): cuántos días tiene cada uno
@@ -171,6 +172,7 @@ export async function openJefatura(selectedYear = null) {
     title: `Jefatura · ${year}`,
     body: `
       <div class="jd-tools"><button class="btn btn-sm" data-year="-1">‹ ${year-1}</button><button class="btn btn-sm" data-access>${admin?'Autorizar móvil':'Mi móvil'}</button><button class="btn btn-sm" data-year="1">${year+1} ›</button></div>
+      <button class="btn" data-all-mail>Mensajes y pendientes</button>
       ${fresh?'':'<p class="notice notice-warn">No se han podido verificar los ajustes. Última copia local.</p>'}
       ${admin?'<button class="btn btn-sm" data-proposal>Importar propuesta</button>':''}
       <div class="segmented jefa-views" role="group" aria-label="Vista">
@@ -221,6 +223,7 @@ export async function openJefatura(selectedYear = null) {
          <button type="button" class="btn btn-primary" data-act="publish">Publicar</button>`
       : '',
     onMount(root, close) {
+      root.querySelector('[data-all-mail]').onclick=()=>openMail();
       root.querySelector('[data-proposal]')?.addEventListener('click',()=>importProposal(groupAccounts,y=>{close();openJefatura(y);}));
       root.querySelector('[data-access]').onclick=()=>openAccess(admin);
       root.querySelectorAll('[data-year]').forEach(x=>x.onclick=()=>{close();openJefatura(year+Number(x.dataset.year));});
@@ -269,6 +272,7 @@ function openPersonDetail(a, { admin = false, reload } = {}) {
         <div class="mini-stat"><strong>${a.b.vacaciones.disponibles}</strong><span>vacaciones</span></div>
       </div>
       ${issues.length ? `<div class="jd-problems"><strong>Qué revisar</strong>${issues.map(x=>`<p>${esc(x)}</p>`).join('')}<small>Si está justificado, elige «Dar por revisado» para quitar el aviso sin tocar el saldo.</small></div>` : ''}
+      <button class="btn" data-person-mail>Pedir aclaración o dejar nota</button>
       <button class="btn btn-primary" data-decision>Conceder o corregir días · ${a.b.year}</button>
       ${historyHTML(a.config.decisions.filter(e=>e.date.startsWith(String(a.b.year))),true)}
       <h4 class="qd-title">Guardias con días pendientes</h4>
@@ -301,6 +305,7 @@ function openPersonDetail(a, { admin = false, reload } = {}) {
       <p class="sheet-hint muted">Asuntos propios: ${a.b.ap.disfrutados} disfrutados, ${a.b.ap.planificados} pedidos de ${a.b.ap.cupo}${a.b.ap.delArrastre ? ` (+${a.b.ap.delArrastre} de ${a.b.year - 1})` : ''} · Vacaciones: ${a.b.vacaciones.disfrutados} + ${a.b.vacaciones.planificados} de ${a.b.vacaciones.cupo}.</p>`,
     onMount(root, close) {
       const done=()=>{close();reload();};
+      root.querySelector('[data-person-mail]').onclick=()=>openMail(a.person);
       root.querySelector('[data-decision]').onclick=()=>openDecision(a,admin,done);
       bindHistory(root,a,admin,done);
       root.querySelector('[data-act="orden"]')?.addEventListener('click', () => openOrdenar(a));

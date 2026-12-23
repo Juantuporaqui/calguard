@@ -15,7 +15,7 @@ const KEY_LENGTH = 256;
  * @param {Uint8Array} salt
  * @returns {Promise<CryptoKey>}
  */
-async function deriveKey(passphrase, salt) {
+export async function deriveKey(passphrase, salt) {
   const enc = new TextEncoder();
   const keyMaterial = await crypto.subtle.importKey(
     'raw', enc.encode(passphrase), 'PBKDF2', false, ['deriveKey']

@@ -1,3 +1,4 @@
+import {mailButton,bindMail} from './mail.js';
 import { applyDashboard } from './dashboardMode.js';
 import { enhanceDashboard } from './dashboardInstrumental.js';
 /**
@@ -299,6 +300,7 @@ export function renderDashboard(container) {
         <p class="hero-stale" id="dash-stale" hidden></p>
       </section>
 
+      ${mailButton()}
       ${noticeHTML(cfg.decisions)}
       <section class="dash-empty" id="dash-empty" aria-label="Para empezar" ${lastEmpty ? '' : 'hidden'}>${emptyHTML(lastEmpty)}</section>
 
@@ -443,6 +445,7 @@ export function renderDashboard(container) {
     card.addEventListener('keydown', e => { if (e.target === card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); } });
   });
   container.querySelector('#dash-comps')?.addEventListener('click', () => openCompensaciones());
+  bindMail(container);
   bindNotice(container,cfg.decisions);
   paintEmpty(container);
   // the chief and the administrator: everyone's days, one tap from Inicio (small chip in the hero)
