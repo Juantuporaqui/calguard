@@ -1,5 +1,6 @@
 // The administrator controls the register and the optional, isolated writer.
 // Separate GitHub Contents files with compare-and-swap. No retry over a newer revision.
+import {readMobile,sendMobile} from './mobileChief.js';
 import {encrypt,decrypt,bytesToBase64,base64ToBytes} from '../persistence/crypto.js';
 import {get,put,STORES} from '../persistence/db.js';
 import {getGroupPassword,getPublishSettings,guessRepo} from './sharedCuadrante.js';
@@ -37,19 +38,28 @@ async function read(repo,password,opts){
   return {doc:await decode(cipher,password),sha:row.sha,cipher};
 }
 async function decode(cipher,password){
-  const d=JSON.parse(await decrypt(cipher,password));
+  const d=JSON.parse(await decrypt(cipher.startsWith('{')?JSON.parse(cipher).cipher:cipher,password));
   if(d.version!==1||!Array.isArray(d.events)) throw Error('Registro de Jefatura incompatible.');
   d.events.forEach(validate);
   return d;
 }
 async function write(repo,password,token,doc,sha){
   if(!token) throw Error('Falta la autorización de escritura.');
-  const cipher=await encrypt(JSON.stringify(doc),password);
+  const inner=await encrypt(JSON.stringify(doc),password);
+  const cipher=doc.link?.fingerprint?JSON.stringify({permit:{channel:doc.link.channel,fingerprint:doc.link.fingerprint,revision:doc.revision},cipher:inner}):inner;
   if(cipher.length>950000) throw Error('El historial requiere archivo antes de continuar.');
   const check=await decode(cipher,password);
   if(JSON.stringify(doc)!==JSON.stringify(check)) throw Error('No se pudo verificar el cifrado.');
   const r=await api(repo,{token,body:{message:'Actualiza registro cifrado',content:bytesToBase64(encoder.encode(cipher)),...(sha?{sha}:{})}});
   return {doc,sha:r.content.sha,cipher};
+}
+async function readChannel(link,password){
+  if(!link)return null;
+  if(!link.fingerprint)return read(link.repo,password);
+  const {seq,cipher}=await readMobile(link);
+  const doc=seq?await decode(cipher,password):{...empty(),channel:link.channel};
+  if(doc.events.length!==seq)throw Error('Faltan decisiones. Actualiza el panel.');
+  return {doc,sha:String(seq)};
 }
 function combine(root,remote){
   const {link}=root.doc;
@@ -92,7 +102,7 @@ export function receiveDecisions(){
     if(cached && (cached.rootVersion||0)>doc.revision) return cached;
     if(doc.link && !(await loadGroupCuadrante())?.fichas?.[doc.link.person]?.values?.jefatura)
       throw Error('Desvincula el acceso de edición anterior.');
-    const remote=doc.link?await read(doc.link.repo,password):null;
+    const remote=await readChannel(doc.link,password);
     const result=combine({doc,sha:doc.revision},remote);
     result.rootVersion=doc.revision;
     if(cached && result.rev===cached.rev) return cached;
@@ -115,7 +125,7 @@ export function commitDecision({event,admin,token,person,link,rev}){
     if(admin && (!cfg?.token || (cfg.owner+'/'+cfg.repo).toLowerCase()!==repo.toLowerCase() || (cfg.branch||'main')!=='main')) throw Error('Desbloquea la publicación del administrador en la rama main.');
     let root=await read(repo,pass,{token:cfg?.token});
     const d=root.doc;
-    let remote=d.link?await read(d.link.repo,pass):null;
+    let remote=await readChannel(d.link,pass);
     const now=combine({doc:d,sha:d.revision},remote);
     if((rev||':')!==now.rev) throw Error(conflict);
     const cached=await savedDecisions();
@@ -123,7 +133,11 @@ export function commitDecision({event,admin,token,person,link,rev}){
     const isChief=async p=>(await loadGroupCuadrante())?.fichas?.[p]?.values?.jefatura===true;
     if(link!==undefined){
       if(!admin) throw Error('Solo el administrador puede vincular.');
-      if(link){
+      if(link?.fingerprint){
+        if(d.link || !/^[a-f0-9]{20}$/.test(link.fingerprint)||!await isChief(link.person)) throw Error('Revisa el código del móvil y el permiso de Jefatura.');
+        d.link={person:link.person,fingerprint:link.fingerprint,channel:crypto.randomUUID()};
+        remote=await readChannel(d.link,pass);
+      }else if(link){
         if(d.link || !validRepo(link.repo)||link.repo.toLowerCase()===repo.toLowerCase()||!await isChief(link.person)) throw Error('Comprueba el repositorio y la ficha de Jefatura.');
         remote=await read(link.repo,pass);
         if(!remote.sha||!remote.doc.channel||remote.doc.events.length) throw Error('Vincula un registro vacío inicializado por Jefatura.');
@@ -134,7 +148,7 @@ export function commitDecision({event,admin,token,person,link,rev}){
         remote=null;
       }
     }else{
-      if(!admin && (!person||!token||d.link?.person!==person||!await isChief(person))) throw Error('Jefatura sin vincular o sin permiso.');
+      if(!admin && (!person||(!d.link?.fingerprint&&!token)||d.link?.person!==person||!await isChief(person))) throw Error('Jefatura sin vincular o sin permiso.');
       const e={...event,author:admin?'Administración':person};
       checkNext(now.events,e);
       if(!admin && e.kind==='undo'&&!remote.doc.events.some(x=>x.id===e.target)) throw Error('Solo Administración puede revertir este ajuste.');
@@ -143,6 +157,12 @@ export function commitDecision({event,admin,token,person,link,rev}){
     if(admin){
       d.revision=(d.revision||0)+1;
       root=await write(repo,pass,cfg.token,d,root.sha);
+    }else if(d.link.fingerprint){
+      const seq=Number(remote.sha)+1;
+      const cipher=await encrypt(JSON.stringify(remote.doc),pass);
+      if(cipher.length>900000)throw Error('Pide al administrador que archive el historial.');
+      await sendMobile(d.link,seq,d.revision,cipher);
+      remote.sha=String(seq);
     }else remote=await write(d.link.repo,pass,token,remote.doc,remote.sha);
     return remember({doc:d,sha:d.revision},remote,pass);
   });

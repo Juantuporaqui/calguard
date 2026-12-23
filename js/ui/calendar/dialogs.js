@@ -5,7 +5,7 @@
  */
 
 import {historyHTML} from '../decisions.js';
-import {activeEvents} from '../../domain/decisions.js';
+import {activeEvents,protectedDates,officialDays} from '../../domain/decisions.js';
 import { getState, Actions, effectiveConfig } from '../../state/store.js';
 import { formatDMY } from '../../domain/rules.js';
 import { EVENT_KINDS, eventItems, eventTitle, makeEventItem } from '../../domain/events.js';
@@ -42,7 +42,13 @@ const icon = (type) => `<span class="ctx-icon ${dayIconClass(type)}" aria-hidden
  */
 export function openDaySheet(dateISO, hooks) {
   const state = getState();
-  const tags = state.days.find(d => d.dateISO === dateISO)?.tags || [];
+  const decisions=effectiveConfig(state).decisions;
+  const tags=officialDays(state.days,decisions).find(d=>d.dateISO===dateISO)?.tags||[];
+  if(protectedDates(decisions).has(dateISO)){
+    const entries=activeEvents(decisions).filter(e=>protectedDates([e]).has(dateISO));
+    openSheet({title:longDate(dateISO),body:'<p class="jd-row">Protegido por Jefatura. Solo Jefatura o Administración puede cambiar esta decisión.</p>'+historyHTML(entries,false)});
+    return;
+  }
   const hasLibre = tags.some(t => t.type === 'LIBRE');
   const jd=activeEvents(effectiveConfig(state).decisions).filter(e=>e.date===dateISO);
   const controlled=jd.some(e=>['assign','exempt'].includes(e.kind));

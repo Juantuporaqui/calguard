@@ -1,0 +1,17 @@
+{
+  "name": "calguard-jefatura",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-02-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "calguard-jefatura",
+      "database_id": "911a7a22-dfd8-4841-a1e6-d29fcc8966e4"
+    }
+  ]
+}

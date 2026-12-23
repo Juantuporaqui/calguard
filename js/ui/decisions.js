@@ -1,3 +1,4 @@
+import {device,register,endpoint} from '../domain/mobileChief.js';
 import {encrypt,decrypt} from '../persistence/crypto.js';
 import {getGroupPassword} from '../domain/sharedCuadrante.js';
 import {getState,Actions} from '../state/store.js';
@@ -5,7 +6,7 @@ import {ownProfile} from '../domain/fichas.js';
 import {loadGroupCuadrante} from '../domain/groupCuadrante.js';
 import {computeBalances} from '../domain/balances.js';
 import {activeEvents,labels,summary,checkNext} from '../domain/decisions.js';
-import {commitDecision,initChannel} from '../domain/decisionSync.js';
+import {commitDecision} from '../domain/decisionSync.js';
 import {formatDMY,todayISO} from '../domain/rules.js';
 import {openSheet,promptDialog,confirmDialog} from './sheet.js';
 import {esc} from './utils.js';
@@ -15,7 +16,7 @@ const name=s=>String(s||'').slice(0,1)+String(s||'').slice(1).toLowerCase();
 const stamp=e=>new Date(e.at).toLocaleString('es-ES',{dateStyle:'short',timeStyle:'short'});
 const accessToken=repo=>promptDialog({title:'Autorizar ajustes',type:'password',label:'Token exclusivo de '+repo,
   message:'Usa solo el permiso de contenido del repositorio de ajustes. No uses el token del administrador. No se guarda en CalGuard.'});
-function error(e){Actions.showToast(e.message||'No se pudo publicar.',{level:'error',duration:6500});}
+function error(e){Actions.showToast(e.name==='NotAllowedError'?'No se confirmó el desbloqueo. No se guardó nada.':e.name==='TypeError'?'No se pudo comprobar el cambio. Pulsa Actualizar antes de repetirlo.':e.message||'No se pudo publicar.',{level:'error',duration:6500});}
 export function historyHTML(events=[],edit=false){
   if(!events.length)return edit?'':'<p class="sheet-hint">Sin intervenciones registradas.</p>';
   const active=new Set(activeEvents(events).map(e=>e.id));
@@ -56,34 +57,38 @@ async function run(button,fn){
 export async function openAccess(admin){
   const book=getState().decisionBook, link=book?.link;
   const chiefs=Object.entries((await loadGroupCuadrante())?.fichas||{}).filter(([,f])=>f.values?.jefatura===true).map(([p])=>p);
-  openSheet({title:'Acceso de edición',body:`
-    <p class="sheet-hint">${admin?'Administración publica con la configuración habitual.':'Tu ficha permite consultar el equipo. Para editar hace falta un registro independiente vinculado.'}</p>
-    ${link?`<p class="jd-row">${esc(name(link.person))} · ${esc(link.repo)}</p>`:`
-    <ol class="jd-help"><li>Jefatura crea un repositorio público independiente en GitHub con README y rama main. Sin nombres ni datos del grupo.</li>
-    <li>Crea un token limitado a ese repositorio con Contents de lectura y escritura. Inicializa aquí el registro cifrado.</li>
-    <li>Administración comprueba el propietario, elige la persona y vincula el registro. Después, pulsa Actualizar.</li></ol>
-    <label class="field">Repositorio de ajustes<input data-repo placeholder="usuario/repositorio" autocomplete="off"></label>
-    ${admin?'<label class="field">Jefatura<select data-chief>'+chiefs.map(p=>'<option>'+esc(p)+'</option>').join('')+'</select></label>':''}
-    <button class="btn" data-init>Inicializar registro independiente</button>`}
-    <p class="sheet-hint">El contenido va cifrado con la contraseña del grupo. Solo la persona autorizada debe poder escribir en el registro. Cualquier miembro que conozca la clave puede leer los motivos.</p>`,
-    footer:admin?`<button class="btn btn-primary" data-link>${link?'Desvincular y conservar historial':'Vincular Jefatura'}</button>`:'',
+  const local=await device();
+  const linked=link?.fingerprint && link.fingerprint===local?.fingerprint;
+  const showCode=d=>'<p class="jd-row"><strong>'+esc(d.fingerprint.match(/.{4}/g).join(' ').toUpperCase())+'</strong>Enseña este código a Administración para que autorice tu móvil. Después pulsa Actualizar.</p>';
+  openSheet({title:admin?'Autorizar móvil':'Mi móvil',body:`<div class="jd-form">
+    ${!endpoint?'<p class="notice notice-warn">La publicación directa aún no está disponible. Puedes preparar una propuesta para Administración.</p>':''}
+    ${admin?(link?'<p>Puede guardar cambios <strong>'+esc(name(link.person))+'</strong>. Si retiras el permiso se conservará el historial.</p>':
+      '<label>Responsable<select data-chief>'+chiefs.map(p=>'<option>'+esc(p)+'</option>').join('')+'</select></label><label>Código que muestra su móvil<input data-code autocomplete="off" maxlength="28" placeholder="5 grupos de 4 caracteres"></label><p>Comprueba el código en persona antes de autorizar.</p>'):
+      (linked?'<p class="jd-row">Móvil autorizado. Para guardar, confirma con tu huella, tu cara o el PIN del teléfono.</p>':
+      '<p>Solo hace falta una vez. Identifícate con el desbloqueo habitual del teléfono.</p><div data-pair>'+(local?showCode(local):'')+'</div>')}
+    </div>`,
+    footer:admin?`<button class="btn btn-primary" data-link ${!link&&!endpoint?'disabled':''}>${link?'Retirar permiso':'Autorizar móvil'}</button>`:
+      linked?'':`<button class="btn btn-primary" data-pair-btn>${local?'Crear otro código':'Vincular este móvil'}</button>`,
     onMount(root,close){
-      const repo=()=>root.querySelector('[data-repo]').value.trim();
-      root.querySelector('[data-init]')?.addEventListener('click',ev=>run(ev.currentTarget,async()=>{
-        const id=repo(),token=await accessToken(id);
-        if(!token)return;
-        await initChannel(id,token.trim());
-        Actions.showToast('Registro inicializado. Falta vincularlo en Administración.');
+      root.querySelector('[data-pair-btn]')?.addEventListener('click',ev=>run(ev.currentTarget,async()=>{
+        const d=await register();
+        root.querySelector('[data-pair]').innerHTML=showCode(d);
+        root.querySelector('[data-pair-btn]').hidden=true;
       }));
       root.querySelector('[data-link]')?.addEventListener('click',ev=>run(ev.currentTarget,async()=>{
-        const next=link?null:{repo:repo(),person:root.querySelector('[data-chief]').value};
-        if(!await confirmDialog({title:link?'Desvincular':'Vincular editor',message:link?'Se conservarán los cambios actuales y dejarán de recibirse otros nuevos.':'Quien escriba en '+next.repo+' podrá publicar ajustes como '+next.person+'. Verifica el propietario antes de continuar.'}))return;
+        const next=link?null:{fingerprint:root.querySelector('[data-code]').value.replace(/\s/g,'').toLowerCase(),person:root.querySelector('[data-chief]').value};
+        if(next&&!/^[a-f0-9]{20}$/.test(next.fingerprint))throw Error('Faltan caracteres. Copia los cinco grupos del móvil.');
+        if(!await confirmDialog({title:link?'Retirar permiso':'Autorizar móvil',message:link?'Se conservarán los cambios ya recibidos.':'¿Permitir a '+name(next.person)+' guardar ajustes para el equipo?'}))return;
         const updated=await commitDecision({link:next,admin,rev:book?.rev});
-        Actions.setDecisions(updated); close(); Actions.showToast('Acceso actualizado. Vuelve a abrir Jefatura.');
+        Actions.setDecisions(updated); close(); Actions.showToast('Permiso actualizado. Vuelve a abrir Jefatura.');
       }));
     }});
 }
 function preview(a,e){
+  if(['ap','vacaciones'].includes(e.kind)){
+    const prior=activeEvents(a.config.decisions).filter(x=>x.kind===e.kind&&x.date.startsWith(String(a.b.year)));
+    e.base=a.b[e.kind].cupo-prior.reduce((n,x)=>n+x.amount,0);
+  }
   checkNext(a.config.decisions,e);
   const next=computeBalances(a.days,a.ledger,{...a.config,decisions:[...a.config.decisions,e]},{today:a.b.today,year:a.b.year});
   const changes=[];
@@ -114,14 +119,14 @@ async function send(a,e,admin,done){
     return;
   }
   const origin=e.proposedBy?'Confirma por otro canal que '+name(e.proposedBy)+' envió la propuesta. La contraseña compartida no identifica al autor. ':'';
-  if(!await confirmDialog({title:'Publicar para '+name(a.person),message:origin+formatDMY(e.date)+' · '+summary(e)+' · '+e.effect+'. Motivo visible en el grupo: '+e.reason,confirmLabel:'Publicar'})) return;
-  const token=admin?null:await accessToken(book.link.repo);
-  if(!admin&&!token)return;
+  if(!await confirmDialog({title:'Publicar para '+name(a.person),message:origin+formatDMY(e.date)+' · '+summary(e)+' · '+e.effect+'. Motivo visible en el grupo: '+e.reason,confirmLabel:'Guardar para todos'})) return;
+  const token=admin||book.link.fingerprint?null:await accessToken(book.link.repo);
+  if(!admin&&!book.link.fingerprint&&!token)return;
   if(getState().locked)return;
   const result=await commitDecision({event:e,admin,token:token?.trim(),person,rev:a.rev});
   Actions.setDecisions(result);
   done();
-  Actions.showToast('Ajuste publicado. El grupo lo recibirá al actualizar.',{duration:5000});
+  Actions.showToast('Guardado. El equipo lo verá al actualizar.',{duration:5000});
 }
 export function bindHistory(root,a,admin,done){
   root.querySelectorAll('[data-reverse]').forEach(b=>b.onclick=()=>run(b,async()=>{
@@ -135,22 +140,25 @@ const options=dates=>dates.map(d=>'<option value="'+esc(d)+'">'+formatDMY(d)+'</
 export function openDecision(a,admin,done){
   const year=a.b.year, today=todayISO(), first=year+'-01-01', last=year+'-12-31';
   const ch=[...new Set(a.ledger.filter(m=>m.kind==='DEBIT'&&m.category==='LIBRE'&&m.dateISO.startsWith(String(year))&&!(a.config.libresExentos||[]).includes(m.dateISO)).map(m=>m.dateISO))].sort();
+  const assigned=new Set(activeEvents(a.config.decisions).filter(e=>['assign','exempt'].includes(e.kind)).map(e=>e.date));
+  const available=ch.filter(d=>!assigned.has(d));
   const guards=a.guards.filter(g=>!g.cerrada&&g.used<g.total);
   const pending=guards.filter(g=>g.worked&&!g.prevYear).map(g=>g.dateISO);
   const kinds=['exempt','libres','ap','vacaciones','assign','close','review'];
-  const disabled=k=>(k==='review'&&!a.issues?.length)||((k==='exempt'||k==='assign')&&!ch.length)||(k==='assign'&&!guards.length)||(k==='close'&&!pending.length);
+  const disabled=k=>(k==='review'&&!a.issues?.length)||((k==='exempt'||k==='assign')&&!available.length)||(k==='assign'&&!guards.length)||(k==='close'&&!pending.length);
   openSheet({title:name(a.person)+' · '+year,body:`<div class="jd-form">
-    <label class="field">Intervención<select data-k>${kinds.map(k=>'<option value="'+k+'" '+(disabled(k)?'disabled':'')+'>'+labels[k]+'</option>').join('')}</select></label>
+    <label class="field">¿Qué quieres hacer?<select data-k>${kinds.map(k=>'<option value="'+k+'" '+(disabled(k)?'disabled':'')+'>'+labels[k]+'</option>').join('')}</select></label>
     <label class="field" data-box="review">Incidencia justificada<select data-issue>${a.issues.map(x=>'<option>'+esc(x)+'</option>').join('')}</select><small>Si cambian los datos del aviso, volverá a aparecer.</small></label>
-    <label class="field" data-box="ch">Día libre<select data-ch>${options(ch)}</select></label>
-    <label class="field" data-box="assign">Imputar a la guardia del<select data-guard>${options(guards.map(g=>g.dateISO))}</select></label>
+    <label class="field" data-box="ch">Día libre<select data-ch>${options(available)}</select></label>
+    <label class="field" data-box="assign">Descontar de la guardia del<select data-guard>${options(guards.map(g=>g.dateISO))}</select></label>
     <label class="field" data-box="close">Guardia a cerrar<select data-close>${options(pending)}</select></label>
     <label class="field" data-box="date">Fecha de referencia<input data-date type="date" min="${first}" max="${last}" value="${today.startsWith(String(year))?today:first}"></label>
     <label class="field" data-box="amount">Días a sumar o restar<input data-amount type="number" step="0.5" min="-60" max="60" value="1"><small>Modifica el saldo anual al publicar. Los libres admiten medios días. Usa un valor negativo para descontar.</small></label>
-    <label class="field">Motivo compartido<textarea data-reason maxlength="180" rows="2" placeholder="Indica el motivo sin datos sensibles"></textarea></label>
-    <div class="jd-row" role="status" data-preview></div>
-    <small>El Excel original se conserva. Los ajustes se aplican al grupo al sincronizar. El saldo mostrado no incluye anotaciones privadas.</small>
-    </div>`,footer:'<button class="btn btn-primary" data-confirm>'+(admin||getState().decisionBook?.link?.person===who()?'Revisar y publicar':'Preparar propuesta cifrada')+'</button>',
+    <label class="field">Motivo compartido<textarea data-reason required maxlength="180" rows="2" placeholder="Escribe el motivo para poder guardar"></textarea></label>
+    <small>El grupo podrá leer este motivo. Evita datos privados.</small>
+    <p class="sheet-hint" data-help></p><div class="jd-row" role="status" data-preview></div>
+    <small>El saldo del equipo no incluye anotaciones personales.</small>
+    </div>`,footer:'<button class="btn btn-primary" data-confirm>'+(admin||getState().decisionBook?.link?.person===who()?'Revisar y guardar':'Preparar propuesta cifrada')+'</button>',
     onMount(root,close){
       const field=k=>root.querySelector('[data-'+k+']'), value=k=>field(k).value;
       function build(){
@@ -167,6 +175,15 @@ export function openDecision(a,admin,done){
       function paint(){
         try{
           const e=build();
+          field('help').textContent=({
+            exempt:'El día seguirá libre y no gastará saldo.',
+            libres:'Para regalar un día escribe 1. Para quitar medio día escribe −0,5.',
+            ap:'El cambio afecta únicamente a los asuntos propios de '+year+'.',
+            vacaciones:'El cambio afecta únicamente a las vacaciones de '+year+'.',
+            assign:'El día se descontará de la guardia que elijas.',
+            close:'Los días que queden por gastar de esta guardia dejarán de estar disponibles.',
+            review:'El aviso se archivará sin cambiar los días.'
+          })[e.kind];
           field('preview').textContent=preview(a,{...e,reason:e.reason||'Vista previa'});
           field('confirm').disabled=!e.reason;
         }catch(err){field('preview').textContent=err.message;field('confirm').disabled=true;}

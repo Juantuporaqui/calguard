@@ -56,3 +56,32 @@ test('validación de cantidades, fechas y destinos',()=>{
  assert.equal(validRepo('alguien/registro'),true);
  for(const s of ['../registro','https://example.com/abc','a/x/y','a/a?b']) assert.equal(validRepo(s),false);
 });
+
+import {officialDays,protectedDates,sharedExemptions} from '../js/domain/decisions.js';
+test('un CH protegido prevalece sobre un Excel nuevo sin destruir el turno ni las notas personales',()=>{
+  const grant=event('exempt');
+  const raw=[{dateISO:grant.date,tags:[{type:'AP'},{type:'EVENTO',meta:{text:'Privado'}}]}];
+  const before=structuredClone(raw);
+  assert.deepEqual(officialDays(raw,[grant])[0].tags.map(t=>t.type),['EVENTO','LIBRE']);
+  assert.equal(officialDays([],[grant])[0].dateISO,grant.date);
+  assert.deepEqual(raw,before);
+  assert.equal(computeBalances(raw,ledger,{decisions:[grant]},{today:'2027-01-30'}).ap.disponibles,8);
+  assert.deepEqual(officialDays(raw,[grant,undo(grant)]),before);
+  assert.equal(protectedDates([grant,undo(grant)]).size,0);
+});
+test('la asignación oficial gana a la exención personal y se conserva si se borra el CH de Excel',()=>{
+  const a=event('assign',{guard:'2027-01-11'});
+  const config={decisions:[a],libresExentos:[a.date]};
+  assert.deepEqual(sharedExemptions(config),[]);
+  assert.equal(computeBalances([],ledger.slice(0,2),config,{today:'2027-01-30'}).libres.disponibles,9);
+  assert.equal(protectedDates([a]).has('2027-01-17'),true);
+  assert.equal(protectedDates([a]).has('2027-01-18'),false);
+});
+test('cambiar el cupo personal no modifica el fijado por Jefatura y revertir recupera el original',()=>{
+  for(const [kind,key] of [['ap','asuntosAnuales'],['vacaciones','vacacionesAnuales']]){
+    const e=event(kind,{amount:2,base:10});
+    const get=decisions=>computeBalances([],[],{[key]:20,decisions},{today:'2027-01-30'})[kind].cupo;
+    assert.equal(get([e]),12);
+    assert.equal(get([e,undo(e)]),20);
+  }
+});

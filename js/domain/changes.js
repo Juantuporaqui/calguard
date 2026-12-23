@@ -6,7 +6,8 @@
  */
 
 import { applyBatch, STORES } from '../persistence/db.js';
-import { getState, Actions } from '../state/store.js';
+import {protectedDates} from './decisions.js';
+import { getState, Actions, effectiveConfig } from '../state/store.js';
 
 /**
  * @param {Object} c
@@ -23,6 +24,14 @@ export async function commitDayChanges({ dayPuts = [], dayDeleteDates = [], movP
   const byDate = new Map(s.days.map(d => [d.dateISO, d]));
   const byId = new Map(s.ledger.map(m => [m.id, m]));
 
+  const locks=protectedDates(effectiveConfig(s).decisions);
+  if(locks.size){
+    const affected=[...dayDeleteDates,...dayPuts.map(d=>d.dateISO),...movPuts.map(m=>m.dateISO),...movDeleteIds.map(id=>byId.get(id)?.dateISO)];
+    if(affected.some(d=>locks.has(d))){
+      Actions.showToast('Hay días protegidos por Jefatura. No se guardó el cambio. Selecciona otros días.');
+      throw Error('Cambio cancelado. La fecha está protegida por Jefatura.');
+    }
+  }
   const puts = [];
   const deletes = new Set(dayDeleteDates);
   for (const d of dayPuts) {

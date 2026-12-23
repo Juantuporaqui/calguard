@@ -25,7 +25,7 @@
  *    tal en vez de restarlo de lo generado este año, y el panel lo avisa.
  */
 
-import {activeEvents,adjustLedger,sharedExemptions} from './decisions.js';
+import {activeEvents,adjustLedger,sharedExemptions,officialDays,protectedQuota} from './decisions.js';
 import { getWeekDates, isWeekend, todayISO } from './rules.js';
 import { isWithinYearAfter, guardYear, movementYear, guardWeeksFromDays, hasFestivoRate, classifyIncWeeks, addDaysISO } from './reconcile.js';
 import { eventItems, eventTitle, EVENT_KINDS } from './events.js';
@@ -115,6 +115,7 @@ export function computeBalances(days, ledger, config, opts = {}) {
   const changes = active.filter(e=>e.date.startsWith(y));
   const delta = k => changes.reduce((n,e)=>n+(e.kind===k ? e.amount : 0),0);
   ledger = adjustLedger(ledger,active);
+  days = officialDays(days,config.decisions);
   const carry = getCarryover(config, year);
   const currentMonday = getWeekDates(today)[0];
 
@@ -369,7 +370,7 @@ export function computeBalances(days, ledger, config, opts = {}) {
     today,
     libres,
     ap: quotaBalance({
-      cupo: toNumber(config.asuntosAnuales, 8) + delta('ap'),
+      cupo: protectedQuota(config,'ap',year,toNumber(config.asuntosAnuales,8)),
       arrastre: Math.max(apNoted.size, carry.ap),
       antes: apAntes,
       disfrutados: apPasados,
@@ -383,7 +384,7 @@ export function computeBalances(days, ledger, config, opts = {}) {
       futureDates: apFutureDates
     }),
     vacaciones: quotaBalance({
-      cupo: toNumber(config.vacacionesAnuales, 25) + delta('vacaciones'),
+      cupo: protectedQuota(config,'vacaciones',year,toNumber(config.vacacionesAnuales,25)),
       arrastre: Math.max(vacNoted.size, carry.vacaciones),
       antes: vacAntes,
       disfrutados: vacPasados,

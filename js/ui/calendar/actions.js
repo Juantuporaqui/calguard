@@ -6,6 +6,7 @@
  * los cálculos son los de js/domain/*.
  */
 
+import {protectedDates} from '../../domain/decisions.js';
 import { getState, Actions, effectiveConfig } from '../../state/store.js';
 import { todayISO, isWeekend, getWeekDates, formatDMY, countWorkingDays, detectConflict, formatDM } from '../../domain/rules.js';
 import { planFreeDayRequest, isWithinYearAfter } from '../../domain/reconcile.js';
@@ -297,7 +298,8 @@ export async function saveDayEvents(dateISO, items, message) {
 export async function markLibresConcedidos(dates) {
   const s = getState();
   const set = new Set(effectiveConfig(s).libresExentos || []);
-  const nuevos = dates.filter(d => !set.has(d));
+  const locks=protectedDates(effectiveConfig(s).decisions);
+  const nuevos = dates.filter(d => !set.has(d)&&!locks.has(d));
   if (!nuevos.length) return;
   nuevos.forEach(d => set.add(d));
   await updateActiveProfile({ settings: { libresExentos: [...set].sort() } });
@@ -314,6 +316,7 @@ export async function markLibresConcedidos(dates) {
 export async function toggleLibreExento(dateISO) {
   const s = getState();
   const set = new Set(effectiveConfig(s).libresExentos || []);
+  if(protectedDates(effectiveConfig(s).decisions).has(dateISO))return Actions.showToast('Día protegido por Jefatura.');
   const making = !set.has(dateISO);
   if (making) set.add(dateISO); else set.delete(dateISO);
   await updateActiveProfile({ settings: { libresExentos: [...set].sort() } });

@@ -16,6 +16,7 @@ import { openCompensaciones } from './compensaciones.js';
 import { loadGroupCuadrante } from '../domain/groupCuadrante.js';
 import { startPedirDias, startPedirAsuntos, startPedirVacaciones, markLibresConcedidos } from './calendar.js';
 import { avatarHTML, quickBackup, backupReminderDue, daysSinceBackup, pullSharedCuadrante, askWhoAmI } from './flows.js';
+import {officialDays} from '../domain/decisions.js';
 import {noticeHTML,bindNotice} from './decisions.js';
 import { openSheet } from './sheet.js';
 import { esc } from './utils.js';
@@ -257,7 +258,7 @@ export function renderDashboard(container) {
   const today = todayISO();
   const year = b.year;
   const profile = state.activeProfile;
-  const dayMap = new Map(state.days.map(x => [x.dateISO, x]));
+  const dayMap = new Map(officialDays(state.days,cfg.decisions).map(x => [x.dateISO, x]));
   const todayTags = dayMap.get(today)?.tags || [];
   const weeks = stripWeeks(today);
   const events = upcomingEvents(state.days, today, { limit: 5, separateFestivos: hasFestivoRate(cfg) });

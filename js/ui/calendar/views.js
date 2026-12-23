@@ -6,7 +6,7 @@
  */
 
 import { daysInMonth, firstDayOffset, todayISO, isWeekend, getWeekDates } from '../../domain/rules.js';
-import {activeEvents,sharedExemptions} from '../../domain/decisions.js';
+import {activeEvents,sharedExemptions,officialDays} from '../../domain/decisions.js';
 import { effectiveConfig } from '../../state/store.js';
 import { eventItems, eventTitle, eventSummary } from '../../domain/events.js';
 import { esc } from '../utils.js';
@@ -22,7 +22,7 @@ let marked=new Set();
 let dayIndex = new Map();
 let exentos = new Set();   // libres concedidos que no computan
 export function buildDayIndex(state) {
-  dayIndex = new Map(state.days.map(d => [d.dateISO, d]));
+  dayIndex = new Map(officialDays(state.days,effectiveConfig(state).decisions).map(d => [d.dateISO, d]));
   exentos = new Set(sharedExemptions(effectiveConfig(state)));
   marked=new Set(activeEvents(effectiveConfig(state).decisions).map(e=>e.date));
 }

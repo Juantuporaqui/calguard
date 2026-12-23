@@ -122,7 +122,7 @@ function rawIssues(a) {
     if(['assign','close'].includes(e.kind)&&!a.guards.some(g=>g.dateISO===(e.guard||e.date)))
       out.push('No consta la guardia del '+short(e.guard||e.date)+' vinculada a un ajuste.');
   }
-  if(L.sinGuardia?.length) out.push('Arrastre estimado sin guardia confirmada ('+list(L.sinGuardia)+')');
+  if(L.sinGuardia?.length) out.push('Comprueba si estos libres vienen del año anterior ('+list(L.sinGuardia)+')');
   if (L.sinCubrir?.length) out.push(`${L.sinCubrir.length === 1 ? '1 libre' : `${L.sinCubrir.length} libres`} sin guardia que lo cubra (${list(L.sinCubrir)})`);
   for (const g of a.guards.filter(x => x.excede)) out.push(`guardia del ${short(g.dateISO)}${g.prevYear ? ` de ${g.dateISO.slice(0, 4)}` : ''} con ${g.used} días (da ${g.total})`);
   const closed = new Set((L.cerradas || []).map(c => c.dateISO));
@@ -131,7 +131,7 @@ function rawIssues(a) {
   }
   const fixed=new Set(activeEvents(a.config.decisions).filter(e=>['exempt','assign'].includes(e.kind)).map(e=>e.date));
   const unmatched = (a.hints.unmatched || []).filter(u => u.date.startsWith(String(a.b.year))&&!fixed.has(u.date));
-  if (unmatched.length) out.push(`${unmatched.length === 1 ? '1 CH' : `${unmatched.length} CH`} con nota que no cita guardia (${list(unmatched.map(u => u.date))})`);
+  if (unmatched.length) out.push(`${unmatched.length === 1 ? '1 libre' : `${unmatched.length} libres`} sin guardia indicada. Comprueba la nota (${list(unmatched.map(u => u.date))})`);
   return out;
 }
 
@@ -170,7 +170,7 @@ export async function openJefatura(selectedYear = null) {
   openSheet({
     title: `Jefatura · ${year}`,
     body: `
-      <div class="jd-tools"><button class="btn btn-sm" data-year="-1">‹ ${year-1}</button><button class="btn btn-sm" data-access>Acceso de edición</button><button class="btn btn-sm" data-year="1">${year+1} ›</button></div>
+      <div class="jd-tools"><button class="btn btn-sm" data-year="-1">‹ ${year-1}</button><button class="btn btn-sm" data-access>${admin?'Autorizar móvil':'Mi móvil'}</button><button class="btn btn-sm" data-year="1">${year+1} ›</button></div>
       ${fresh?'':'<p class="notice notice-warn">No se han podido verificar los ajustes. Última copia local.</p>'}
       ${admin?'<button class="btn btn-sm" data-proposal>Importar propuesta</button>':''}
       <div class="segmented jefa-views" role="group" aria-label="Vista">
@@ -185,10 +185,10 @@ export async function openJefatura(selectedYear = null) {
       </div>
       <div data-jpanel="pend">
       <button class="btn btn-sm" data-filter aria-pressed="false">Por revisar · ${count} de ${accounts.length}</button>
-      <p class="sheet-hint">Días que cada uno tiene por disfrutar y por qué, según el cuadrante publicado y sus notas.</p>
+      <p class="sheet-hint">${count?'Abre el nombre para ver el problema y decidir qué hacer.':'No hay avisos pendientes. Elige a alguien para conceder o corregir días.'}</p>
       ${who}
       <ul class="jefa-list">
-        ${accounts.map(a => {
+        ${[...accounts].sort((a,b)=>issuesOf(b).length-issuesOf(a).length).map(a => {
           const L = a.b.libres;
           const pg = pendingGuards(a);
           const guardDays = pg.reduce((n, g) => n + g.left, 0);
@@ -202,7 +202,7 @@ export async function openJefatura(selectedYear = null) {
               ${(L.cerradas || []).length ? `<small>${plural(L.cerradas.reduce((n, c) => n + c.dias, 0), 'día cerrado', 'días cerrados')}</small>` : ''}
               <small>Asuntos propios ${a.b.ap.disponibles} · Vacaciones ${a.b.vacaciones.disponibles}${L.reservados ? ` · ${L.reservados} pedidos` : ''}</small>
               ${a.config.decisions.some(e=>e.date.startsWith(String(year)))?'<small>◆ Intervención de Jefatura</small>':''}
-              ${issues.length ? `<small class="jefa-warn">⚠ ${issues.length === 1 ? '1 cosa' : `${issues.length} cosas`} que revisar</small>` : ''}
+              ${issues.length ? `<small class="jefa-warn">⚠ ${esc(issues[0])}${issues.length>1?' · '+(issues.length-1)+' más':''}</small>` : ''}
             </span>
             <span class="jefa-num"><b>${fmtDias(L.disponibles)}</b><small>para pedir</small></span>
           </button></li>`;
@@ -268,8 +268,8 @@ function openPersonDetail(a, { admin = false, reload } = {}) {
         <div class="mini-stat"><strong>${a.b.ap.disponibles}</strong><span>Asuntos propios</span></div>
         <div class="mini-stat"><strong>${a.b.vacaciones.disponibles}</strong><span>vacaciones</span></div>
       </div>
-      ${issues.length ? `<div class="notice notice-warn"><span>${issues.map(esc).join('<br>')}</span></div>` : ''}
-      <button class="btn btn-primary" data-decision>Ajustar días · ${a.b.year}</button>
+      ${issues.length ? `<div class="jd-problems"><strong>Qué revisar</strong>${issues.map(x=>`<p>${esc(x)}</p>`).join('')}<small>Si está justificado, elige «Dar por revisado» para quitar el aviso sin tocar el saldo.</small></div>` : ''}
+      <button class="btn btn-primary" data-decision>Conceder o corregir días · ${a.b.year}</button>
       ${historyHTML(a.config.decisions.filter(e=>e.date.startsWith(String(a.b.year))),true)}
       <h4 class="qd-title">Guardias con días pendientes</h4>
       ${pg.length ? `<ul class="gd-list">${pg.map(g => `

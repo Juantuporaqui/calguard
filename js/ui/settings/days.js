@@ -4,6 +4,7 @@
  * de corte. Cada campo se guarda solo al cambiarlo.
  */
 
+import {activeEvents} from '../../domain/decisions.js';
 import { getState, effectiveConfig } from '../../state/store.js';
 import { getCarryover, apDeadline } from '../../domain/balances.js';
 import { commitDayChanges } from '../../domain/changes.js';
@@ -39,13 +40,15 @@ export function daysHTML(state) {
   const profile = state.activeProfile;
   const year = state.balances.year;
   const carry = getCarryover(eff, year);
+  const locked = kind=>activeEvents(eff.decisions).some(e=>e.kind===kind&&e.date.startsWith(String(year))&&Number.isFinite(e.base));
   return section('days', `Mis días ${year}`, 'Cupos y días que traes del año pasado', `
     <p class="set-help">Cada funcionario tiene sus propios cupos. Los <strong>días del año pasado</strong> ${infoBtn('anio-pasado')} son lo que traes pendiente de ${year - 1}; las <strong>fechas de corte</strong> indican cuándo empezaste a disfrutar lo de ${year}: lo anterior se descuenta de esos días, nunca del cupo nuevo. Se guarda solo al cambiar cada dato.</p>
     ${profile.fichaAdminAt ? `<p class="import-preview">El administrador configuró tu ficha el ${new Date(profile.fichaAdminAt).toLocaleDateString('es-ES')}. Si cambias algo, se queda lo tuyo (salvo que él vuelva a cambiar ese dato más tarde).</p>` : ''}
+    ${locked('ap')||locked('vacaciones')?'<p class="jd-row">Jefatura ha fijado el cupo de '+year+'. El saldo vigente se muestra en Inicio. Para modificarlo, consulta con Jefatura.</p>':''}
     ${estimateHint(state.balances, year)}
     <div class="form-grid three">
-      <label class="field"><span>Asuntos propios al año</span><input type="number" id="cfg-ap" min="0" max="30" inputmode="numeric" value="${eff.asuntosAnuales ?? 8}"></label>
-      <label class="field"><span>Vacaciones al año (días hábiles)</span><input type="number" id="cfg-vac" min="0" max="60" inputmode="numeric" value="${eff.vacacionesAnuales ?? 25}"></label>
+      <label class="field"><span>Asuntos propios al año</span><input type="number" id="cfg-ap" ${locked('ap')?'disabled':''} min="0" max="30" inputmode="numeric" value="${eff.asuntosAnuales ?? 8}"></label>
+      <label class="field"><span>Vacaciones al año (días hábiles)</span><input type="number" id="cfg-vac" ${locked('vacaciones')?'disabled':''} min="0" max="60" inputmode="numeric" value="${eff.vacacionesAnuales ?? 25}"></label>
       <label class="field"><span>Días libres por guardia</span><input type="number" id="cfg-dpg" min="0" max="15" inputmode="numeric" value="${eff.diasPorGuardia ?? 5}">
         <small>${Number(eff.diasPorGuardia) !== Number(config.diasPorGuardia) ? `Propio de este perfil (el grupo usa ${config.diasPorGuardia})` : 'Lo normal en el grupo. Cámbialo si a este perfil le corresponde otra compensación.'}</small></label>
       <label class="field"><span>Días por festivo suelto</span><input type="number" id="cfg-dpf" min="0" max="10" inputmode="numeric" placeholder="—" value="${eff.diasPorFestivo ?? ''}">
